@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
 import bwipjs from 'bwip-js';
@@ -22,6 +23,13 @@ db.exec(`
     id INTEGER PRIMARY KEY CHECK (id = 1),
     version INTEGER NOT NULL,
     data TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS app_users (
+    id TEXT PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE, password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('admin','technician')), active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS app_sessions (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL
   );
 `);
 const load = db.prepare('SELECT version, data FROM workspace WHERE id = 1');
@@ -78,6 +86,34 @@ const response = (res, status, type, body) => {
   res.end(body);
 };
 const json = (res, data, status = 200) => response(res, status, 'application/json; charset=utf-8', JSON.stringify(data));
+const cookieName = 'bancada_session';
+const hashToken = token => createHash('sha256').update(token).digest('hex');
+function sessionUser(req) {
+  const token = (req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+  if (!token) return null;
+  const row = db.prepare('SELECT u.id, u.username, u.role FROM app_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1').get(hashToken(decodeURIComponent(token)), Date.now());
+  return row || null;
+}
+function setSession(res, user, secure) {
+  const token = randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO app_sessions (token_hash,user_id,expires_at) VALUES (?,?,?)').run(hashToken(token), user.id, Date.now() + 7 * 86400000);
+  res.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800${secure ? '; Secure' : ''}`);
+}
+function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex');
+  return `scrypt$${salt}$${scryptSync(password, salt, 64).toString('hex')}`;
+}
+function validCredentials(body) {
+  if (typeof body.username !== 'string' || !/^[\p{L}\p{N}._-]{3,50}$/u.test(body.username.trim())) throw new HttpError(400, 'Use um usuário com 3 a 50 letras, números, ponto, hífen ou sublinhado.');
+  if (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 200) throw new HttpError(400, 'A senha deve ter pelo menos 8 caracteres.');
+}
+function verifyPassword(password, saved) {
+  const [, salt, key] = saved.split('$');
+  const expected = Buffer.from(key, 'hex');
+  const actual = scryptSync(password, salt, expected.length);
+  return timingSafeEqual(actual, expected);
+}
+const safeUser = ({ id, username, role, created_at }) => ({ id, username, role, createdAt: created_at });
 
 const mime = {
   html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
@@ -137,6 +173,48 @@ const assets = new Map([
 async function serve(req, res, restrict) {
   const path = new URL(req.url, 'http://localhost').pathname;
   const method = req.method;
+  if (path.startsWith('/api/auth/')) {
+    const count = db.prepare('SELECT COUNT(*) AS count FROM app_users WHERE active=1').get().count;
+    if (method === 'GET' && path === '/api/auth/status') return json(res, { initialized: count > 0, user: sessionUser(req) });
+    if (method === 'POST' && path === '/api/auth/setup') {
+      const body = await requestJson(req); validCredentials(body);
+      if (count) throw new HttpError(409, 'A configuração inicial já foi concluída.');
+      const user = { id: randomBytes(16).toString('hex'), username: body.username.trim(), role: 'admin' };
+      try { db.prepare('INSERT INTO app_users (id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').run(user.id,user.username,hashPassword(body.password),'admin',new Date().toISOString()); }
+      catch { throw new HttpError(409, 'Este nome de usuário já está em uso.'); }
+      setSession(res, user, Boolean(req.socket.encrypted));
+      return json(res, { user });
+    }
+    if (method === 'POST' && path === '/api/auth/login') {
+      const body = await requestJson(req);
+      const row = db.prepare('SELECT * FROM app_users WHERE username=? COLLATE NOCASE AND active=1').get(String(body.username || '').trim());
+      if (!row || typeof body.password !== 'string' || !verifyPassword(body.password, row.password_hash)) throw new HttpError(401, 'Usuário ou senha incorretos.');
+      const user = { id: row.id, username: row.username, role: row.role };
+      setSession(res, user, Boolean(req.socket.encrypted));
+      return json(res, { user });
+    }
+    if (method === 'POST' && path === '/api/auth/logout') {
+      const user = sessionUser(req);
+      const token = (req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+      if (token) db.prepare('DELETE FROM app_sessions WHERE token_hash=?').run(hashToken(decodeURIComponent(token)));
+      res.setHeader('Set-Cookie', `${cookieName}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${req.socket.encrypted ? '; Secure' : ''}`);
+      return json(res, { ok: true, user });
+    }
+    const user = sessionUser(req);
+    if (!user) throw new HttpError(401, 'Faça login para continuar.');
+    if (user.role !== 'admin') throw new HttpError(403, 'Apenas o administrador pode gerenciar usuários.');
+    if (method === 'GET' && path === '/api/auth/users') return json(res, { users: db.prepare('SELECT id,username,role,created_at FROM app_users WHERE active=1 ORDER BY username').all().map(safeUser) });
+    if (method === 'POST' && path === '/api/auth/users') {
+      const body = await requestJson(req); validCredentials(body);
+      const role = body.role === 'technician' ? 'technician' : null;
+      if (!role) throw new HttpError(400, 'O perfil deve ser técnico.');
+      const next = { id: randomBytes(16).toString('hex'), username: body.username.trim(), role, created_at: new Date().toISOString() };
+      try { db.prepare('INSERT INTO app_users (id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').run(next.id,next.username,hashPassword(body.password),role,next.created_at); }
+      catch { throw new HttpError(409, 'Este nome de usuário já está em uso.'); }
+      return json(res, { user: safeUser(next) }, 201);
+    }
+    throw new HttpError(404, 'Página não encontrada.');
+  }
   if (method === 'GET' && (path === '/api/state' || trackingApi.test(path))) refreshTimedStages();
   if (method === 'GET' && assets.has(path)) return staticFile(assets.get(path), res);
   if (method === 'GET' && (publicPage.test(path) || !restrict && (path === '/' || printPage.test(path)))) {
@@ -153,14 +231,22 @@ async function serve(req, res, restrict) {
     });
     return json(res, publicView(state, tracking[1]));
   }
-  if (!restrict && method === 'GET' && path === '/api/state') return json(res, { ...readState(), meta: metadata(req) });
+  const user = sessionUser(req);
+  if (!restrict && (path === '/' || printPage.test(path)) && !user) return staticFile('public/index.html', res);
+  if (!restrict && path.startsWith('/api/') && !user) throw new HttpError(401, 'Faça login para continuar.');
+  if (!restrict && method === 'GET' && path === '/api/state') {
+    const snapshot = readState();
+    if (user.role === 'technician') snapshot.state.charges = [];
+    return json(res, { ...snapshot, user, meta: metadata(req) });
+  }
   if (!restrict && method === 'POST' && path === '/api/actions') {
     const body = await requestJson(req);
     if (!Number.isSafeInteger(body.version) || typeof body.command !== 'string') throw new HttpError(400, 'Solicitação inválida.');
+    if (user.role === 'technician' && ['payment','invoice','clear-demo'].includes(body.command)) throw new HttpError(403, 'Esta ação está disponível apenas para o administrador.');
     return json(res, transition(body.version, state => mutate(state, body.command, body)));
   }
   const media = path.match(/^\/api\/media\/(qr|barcode)\/([\w-]+)$/);
-  if (!restrict && method === 'GET' && media) {
+  if (!restrict && method === 'GET' && media && user) {
     const order = readState().state.orders.find(item => item.id === media[2]);
     if (!order) throw new HttpError(404, 'Ordem de serviço não encontrada.');
     const data = media[1] === 'qr'

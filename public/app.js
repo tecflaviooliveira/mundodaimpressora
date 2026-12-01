@@ -30,7 +30,7 @@ const navigation = [
   { label: 'Gestão', pages: [
     ['agenda', 'Agenda técnica', 'calendar-blank'], ['contracts', 'Contratos e garantia', 'shield-check'],
     ['finance', 'Financeiro', 'wallet'], ['reports', 'Relatórios', 'chart-bar'],
-    ['connections', 'Conectar contas', 'link-simple']
+    ['connections', 'Conectar contas', 'link-simple'], ['users', 'Usuários', 'user-gear']
   ] }
 ];
 const pageInfo = new Map(navigation.flatMap(group => group.pages).map(page => [page[0], page]));
@@ -38,6 +38,8 @@ const palette = ['#a4aec5', '#9783ed', '#e8aa52', '#ed8381', '#7192e8', '#42b692
 let state;
 let version;
 let meta;
+let sessionUser;
+let managedUsers = [];
 let page = 'overview';
 let mobile = false;
 let photos = [];
@@ -78,10 +80,13 @@ function renderShell() {
   app.innerHTML = `<div class="shell">
     <button type="button" class="mobile-shade ${mobile ? 'open' : ''}" data-action="menu" aria-label="Fechar menu"></button>
     <aside class="sidebar ${mobile ? 'mobile-open' : ''}" aria-label="Menu principal">${brand}
-      <nav class="navigation">${navigation.map(group => `<div class="nav-group"><span class="nav-label">${group.label}</span>${group.pages.map(([id, label, glyph]) =>
-        `<button class="nav-link" type="button" data-action="navigate" data-id="${id}" ${page === id ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</div>`).join('')}
+      <nav class="navigation">${navigation.map(group => {
+        const pages = group.pages.filter(([id]) => sessionUser?.role === 'admin' || !['finance', 'reports', 'users'].includes(id));
+        return pages.length ? `<div class="nav-group"><span class="nav-label">${group.label}</span>${pages.map(([id, label, glyph]) =>
+          `<button class="nav-link" type="button" data-action="navigate" data-id="${id}" ${page === id ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</div>` : '';
+      }).join('')}
       </nav>
-      <div class="side-footer"><div class="workspace-user">${avatar('Equipe Técnica')}<div><strong>Equipe técnica</strong><small>${state.demo ? 'Ambiente de demonstração' : meta.hosted ? 'Espaço de trabalho online' : 'Espaço de trabalho local'}</small></div></div></div>
+      <div class="side-footer"><div class="workspace-user">${avatar(sessionUser?.username || 'Usuário')}<div><strong>${safe(sessionUser?.username || 'Usuário')}</strong><small>${sessionUser?.role === 'admin' ? 'Administrador' : 'Técnico'}</small></div>${button('Sair', 'logout', { css: 'plain' })}</div></div>
     </aside>
     <main class="main">
       <header class="topbar"><div class="breadcrumb">
@@ -119,7 +124,7 @@ function ordersMetric(active) {
     ${metric('OS em aberto', active, 'Em acompanhamento', 'clipboard-text', '', 'orders-filter', 'open')}
     ${metric('Aguardando aprovação', pending, 'Orçamentos enviados', 'hourglass-medium', 'amber', 'orders-filter', 'approval')}
     ${metric('Prontas para retirada', ready, 'Serviços concluídos', 'check-circle', 'teal', 'orders-filter', '5')}
-    ${metric('Faturamento no mês', money(paid.reduce((sum, item) => sum + item.total, 0)), 'Pagamentos recebidos', 'currency-circle-dollar', 'blue', 'navigate', 'finance')}
+    ${sessionUser?.role === 'admin' ? metric('Faturamento no mês', money(paid.reduce((sum, item) => sum + item.total, 0)), 'Pagamentos recebidos', 'currency-circle-dollar', 'blue', 'navigate', 'finance') : ''}
   </div>`;
 }
 
@@ -242,6 +247,7 @@ function syncState(result) {
   state = result.state;
   version = result.version;
   if (result.meta) meta = result.meta;
+  if (result.user) sessionUser = result.user;
 }
 
 async function execute(command, id, record, expected = version) {
@@ -266,11 +272,13 @@ async function refresh(force = false) {
 
 function go(target) {
   if (!pageInfo.has(target)) return;
+  if (sessionUser?.role !== 'admin' && ['finance', 'reports', 'users'].includes(target)) target = 'overview';
   mobile = false;
   if (dialog.open) dialog.close();
   if (page !== target) window.scrollTo(0, 0);
   page = target;
   history.replaceState(null, '', target === 'overview' ? '/' : `/#${target}`);
+  if (target === 'users') api('/api/auth/users').then(result => { managedUsers = result.users; renderShell(); }).catch(error => toast(error.message, 'error'));
   renderShell();
 }
 
@@ -428,7 +436,31 @@ function renderPage(active) {
   if (page === 'finance') return financePage();
   if (page === 'reports') return reportPage();
   if (page === 'connections') return connectionsPage();
+  if (page === 'users') return usersPage();
   return directoryPage(page);
+}
+
+function usersPage() {
+  return `${heading('Usuários', 'Crie contas de técnico. Administradores têm acesso a todas as áreas.')}
+    <section class="panel user-create"><h2>Novo usuário técnico</h2><form data-form="create-user" class="form-grid">
+      ${input('Usuário', 'username', '', { required: true, extra: 'minlength="3" maxlength="50" autocomplete="username"' })}
+      ${input('Senha', 'password', '', { type: 'password', required: true, extra: 'minlength="8" maxlength="200" autocomplete="new-password"' })}
+      <button class="button primary full" type="submit">${icon('user-plus')}Criar usuário</button><output class="form-error full" role="alert"></output>
+    </form></section>
+    <section class="panel" style="margin-top:15px">${panelHead('Contas ativas', 'Acesso ao sistema')}
+      ${table(['Usuário', 'Perfil', 'Criado em'], managedUsers.map(user => [safe(user.username), user.role === 'admin' ? 'Administrador' : 'Técnico', date(user.createdAt)]), 'Nenhuma conta cadastrada')}</section>`;
+}
+
+function renderAuth(initialized) {
+  const setup = !initialized;
+  app.innerHTML = `<main class="public-shell"><section class="panel public-card auth-card">${brand}
+    <h1>${setup ? 'Criar administrador' : 'Acessar o sistema'}</h1>
+    <p>${setup ? 'Defina o primeiro usuário administrador. Ele poderá criar as contas dos técnicos.' : 'Entre com seu usuário e senha para continuar.'}</p>
+    <form data-auth="${setup ? 'setup' : 'login'}" class="auth-form">
+      <label class="field">Usuário<input name="username" required minlength="3" maxlength="50" autocomplete="username"></label>
+      <label class="field">Senha<input name="password" type="password" required minlength="8" maxlength="200" autocomplete="${setup ? 'new-password' : 'current-password'}"></label>
+      <output class="form-error" role="alert"></output><button class="button primary" type="submit">${setup ? 'Criar administrador' : 'Entrar'}</button>
+    </form></section></main>`;
 }
 
 function connectionsPage() {
@@ -1031,11 +1063,12 @@ function documentsView(item) {
       <label class="field">Link de acompanhamento<div class="link-box"><input readonly value="${safe(publicLink(item))}" aria-label="Link de acompanhamento">
       ${button('Copiar', 'copy-link', { id: item.id, glyph: 'copy-simple' })}</div></label>
       ${meta.trackingRestricted ? notice('O link de acompanhamento exige acesso autorizado ao site.', 'warning') : ''}
+      ${sessionUser?.role === 'admin' ? `
       <h3 class="subheading">Cobrança</h3>
       ${charge ? `<div class="toolbar-group">${chip(charge.status, charge.status === 'Pago' ? 5 : 2)} <strong>${money(charge.total)}</strong>
         ${charge.status === 'Pago' ? printLink('Recibo de pagamento', 'cobranca', charge.id, 'receipt') : button('Registrar pagamento', 'pay', { id: charge.id })}</div>` :
         item.finalizedAt && total(item) > 0 ? `<div>${button('Gerar cobrança', 'invoice', { id: item.id, css: 'primary', glyph: 'receipt' })}</div>` :
-          '<p>A cobrança fica disponível após a conclusão de uma OS com valor.</p>'}
+          '<p>A cobrança fica disponível após a conclusão de uma OS com valor.</p>'}` : ''}
     </div>`;
 }
 
@@ -1152,6 +1185,27 @@ async function dialogAction(command, id, record, message, tab) {
 }
 
 async function handleSubmit(event) {
+  const authForm = event.target.closest('form[data-auth]');
+  if (authForm) {
+    event.preventDefault();
+    const output = authForm.querySelector('.form-error');
+    const values = Object.fromEntries(new FormData(authForm));
+    try { await api(`/api/auth/${authForm.dataset.auth}`, values); location.reload(); }
+    catch (error) { output.textContent = error.message; }
+    return;
+  }
+  const usersForm = event.target.closest('form[data-form="create-user"]');
+  if (usersForm) {
+    event.preventDefault();
+    const output = usersForm.querySelector('.form-error');
+    const values = Object.fromEntries(new FormData(usersForm));
+    try {
+      await api('/api/auth/users', { ...values, role: 'technician' });
+      managedUsers = (await api('/api/auth/users')).users;
+      renderShell(); toast('Usuário técnico criado.');
+    } catch (error) { output.textContent = error.message; }
+    return;
+  }
   const form = event.target.closest('form[data-form]');
   if (!form) return;
   event.preventDefault();
@@ -1235,6 +1289,7 @@ function handleClick(event) {
   if (!action) return;
   if (action.startsWith('edit-')) return editDirectory(action.slice(5), id);
   switch (action) {
+    case 'logout': return api('/api/auth/logout', {}).then(() => location.reload()).catch(error => toast(error.message, 'error'));
     case 'navigate':
       if (id === 'orders') filters.orders.stage = '';
       return go(id);
@@ -1485,6 +1540,9 @@ async function initialize() {
       }, 12000);
       return;
     }
+    const auth = await api('/api/auth/status');
+    if (!auth.initialized || !auth.user) { renderAuth(auth.initialized); return; }
+    sessionUser = auth.user;
     syncState(await api('/api/state'));
     if (path.startsWith('/imprimir/')) {
       const [, , kind, id] = path.split('/');
@@ -1492,6 +1550,7 @@ async function initialize() {
       return;
     }
     page = pageInfo.has(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
+    if (sessionUser.role !== 'admin' && ['finance', 'reports', 'users'].includes(page)) page = 'overview';
     renderShell();
     handleDrag();
     document.addEventListener('keydown', event => {

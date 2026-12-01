@@ -30,7 +30,7 @@ const headers = {
   'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'"
 };
 const respond = (body, type, status = 200, extra = {}) => new Response(body, { status, headers: { ...headers, 'Content-Type': type, ...extra } });
-const json = (body, status = 200) => respond(JSON.stringify(body), 'application/json; charset=utf-8', status);
+const json = (body, status = 200, extra = {}) => respond(JSON.stringify(body), 'application/json; charset=utf-8', status, extra);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -149,6 +149,43 @@ function authorized(request, env) {
   return env.BANCADA_STAFF_EMAILS.toLowerCase().split(',').some(candidate => candidate.trim() === email);
 }
 
+const authCookie = 'bancada_session';
+const hex = bytes => Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+const fromHex = value => Uint8Array.from(value.match(/.{2}/g) || [], pair => parseInt(pair, 16));
+const tokenHash = async token => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
+function passwordValid(body) {
+  if (typeof body.username !== 'string' || !/^[\p{L}\p{N}._-]{3,50}$/u.test(body.username.trim())) throw new HttpError(400, 'Use um usuário com 3 a 50 letras, números, ponto, hífen ou sublinhado.');
+  if (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 200) throw new HttpError(400, 'A senha deve ter pelo menos 8 caracteres.');
+}
+async function passwordHash(password, salt = crypto.getRandomValues(new Uint8Array(16)), iterations = 250000) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256));
+  return `pbkdf2$${iterations}$${hex(salt)}$${hex(bits)}`;
+}
+async function verifyPassword(password, saved) {
+  const [, rounds, salt, expected] = saved.split('$');
+  const actual = await passwordHash(password, fromHex(salt), Number(rounds));
+  const a = fromHex(actual.split('$')[3]), b = fromHex(expected);
+  return a.length === b.length && a.reduce((diff, value, index) => diff | (value ^ b[index]), 0) === 0;
+}
+async function currentUser(request, DB) {
+  const cookie = request.headers.get('cookie') || '';
+  const token = cookie.split(';').map(part => part.trim()).find(part => part.startsWith(`${authCookie}=`))?.slice(authCookie.length + 1);
+  if (!token) return null;
+  return DB.prepare(`SELECT u.id,u.username,u.role FROM app_sessions s JOIN app_users u ON u.id=s.user_id
+    WHERE s.token_hash=? AND s.expires_at>? AND u.active=1`).bind(await tokenHash(decodeURIComponent(token)), Date.now()).first();
+}
+function sessionHeader(token, origin, maxAge = 604800) {
+  const secure = new URL(origin).protocol === 'https:' ? '; Secure' : '';
+  return `${authCookie}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+async function createSession(DB, user) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+  await DB.prepare('INSERT INTO app_sessions (token_hash,user_id,expires_at) VALUES (?,?,?)').bind(await tokenHash(token), user.id, Date.now() + 7 * 86400000).run();
+  return token;
+}
+
 async function readBody(request) {
   if (request.headers.get('sec-fetch-site') === 'cross-site' || !/^application\/json(?:;|$)/i.test(request.headers.get('content-type') || '')) {
     throw new HttpError(415, 'Formato de solicitação inválido.');
@@ -181,6 +218,10 @@ async function readBody(request) {
 async function route(request, env) {
   const { pathname: path, origin, searchParams } = new URL(request.url);
   const method = request.method;
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS app_users (id TEXT PRIMARY KEY NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin','technician')), active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)"),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS app_sessions (token_hash TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL)')
+  ]);
   if (method === 'GET' && (path === '/api/state' || trackingPage.test(path) || trackingApi.test(path))) await refreshTimedStages(env);
   if (method === 'GET' && assets.has(path)) return respond(...assets.get(path), 200, { 'Cache-Control': 'public, max-age=300' });
   if (method === 'GET' && trackingPage.test(path)) return respond(html, htmlType);
@@ -203,14 +244,59 @@ async function route(request, env) {
     }
     return json({ error: 'Acesso reservado à equipe da assistência.' }, 403);
   }
+  if (path.startsWith('/api/auth/')) {
+    const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM app_users WHERE active=1').first();
+    if (method === 'GET' && path === '/api/auth/status') return json({ initialized: count.count > 0, user: await currentUser(request, env.DB) });
+    if (method === 'POST' && path === '/api/auth/setup') {
+      const body = await readBody(request); passwordValid(body);
+      if (count.count) throw new HttpError(409, 'A configuração inicial já foi concluída.');
+      const user = { id: crypto.randomUUID(), username: body.username.trim(), role: 'admin' };
+      try { await env.DB.prepare('INSERT INTO app_users (id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').bind(user.id,user.username,await passwordHash(body.password),'admin',new Date().toISOString()).run(); }
+      catch { throw new HttpError(409, 'A configuração inicial já foi concluída ou o usuário já existe.'); }
+      return json({ user }, 200, { 'Set-Cookie': sessionHeader(await createSession(env.DB, user), origin) });
+    }
+    if (method === 'POST' && path === '/api/auth/login') {
+      const body = await readBody(request);
+      const row = await env.DB.prepare('SELECT * FROM app_users WHERE username=? COLLATE NOCASE AND active=1').bind(String(body.username || '').trim()).first();
+      if (!row || typeof body.password !== 'string' || !await verifyPassword(body.password, row.password_hash)) throw new HttpError(401, 'Usuário ou senha incorretos.');
+      const user = { id: row.id, username: row.username, role: row.role };
+      return json({ user }, 200, { 'Set-Cookie': sessionHeader(await createSession(env.DB, user), origin) });
+    }
+    const user = await currentUser(request, env.DB);
+    if (method === 'POST' && path === '/api/auth/logout') {
+      const token = (request.headers.get('cookie') || '').split(';').map(part => part.trim()).find(part => part.startsWith(`${authCookie}=`))?.slice(authCookie.length + 1);
+      if (token) await env.DB.prepare('DELETE FROM app_sessions WHERE token_hash=?').bind(await tokenHash(decodeURIComponent(token))).run();
+      return json({ ok: true }, 200, { 'Set-Cookie': sessionHeader('', origin, 0) });
+    }
+    if (!user) throw new HttpError(401, 'Faça login para continuar.');
+    if (user.role !== 'admin') throw new HttpError(403, 'Apenas o administrador pode gerenciar usuários.');
+    if (method === 'GET' && path === '/api/auth/users') {
+      const result = await env.DB.prepare('SELECT id,username,role,created_at AS createdAt FROM app_users WHERE active=1 ORDER BY username').all();
+      return json({ users: result.results });
+    }
+    if (method === 'POST' && path === '/api/auth/users') {
+      const body = await readBody(request); passwordValid(body);
+      if (body.role !== 'technician') throw new HttpError(400, 'O perfil deve ser técnico.');
+      const next = { id: crypto.randomUUID(), username: body.username.trim(), role: 'technician', created_at: new Date().toISOString() };
+      try { await env.DB.prepare('INSERT INTO app_users (id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').bind(next.id,next.username,await passwordHash(body.password),'technician',next.created_at).run(); }
+      catch { throw new HttpError(409, 'Este nome de usuário já está em uso.'); }
+      return json({ user: { id: next.id, username: next.username, role: next.role, createdAt: next.created_at } }, 201);
+    }
+    throw new HttpError(404, 'Página não encontrada.');
+  }
+  const user = await currentUser(request, env.DB);
+  if ((path === '/api/state' || path === '/api/actions' || path.startsWith('/api/media/') || printPage.test(path)) && !user) throw new HttpError(401, 'Faça login para continuar.');
   if (method === 'GET' && (path === '/' || printPage.test(path))) return respond(html, htmlType);
   if (method === 'GET' && path === '/api/state') {
     const since = searchParams.get('since');
-    return json({ ...await readState(env, /^\d+$/.test(since ?? '') ? Number(since) : null), meta: meta(origin, env) });
+    const snapshot = await readState(env, /^\d+$/.test(since ?? '') ? Number(since) : null);
+    if (user.role === 'technician' && snapshot.state) snapshot.state.charges = [];
+    return json({ ...snapshot, user, meta: meta(origin, env) });
   }
   if (method === 'POST' && path === '/api/actions') {
     const body = await readBody(request);
     if (!Number.isSafeInteger(body.version) || typeof body.command !== 'string') throw new HttpError(400, 'Solicitação inválida.');
+    if (user.role === 'technician' && ['payment','invoice','clear-demo'].includes(body.command)) throw new HttpError(403, 'Esta ação está disponível apenas para o administrador.');
     return json(await transition(env, body.version, async state => {
       const result = mutate(state, body.command, body);
       if (body.command === 'order') await movePhotosToBucket(env, findOrder(state, result));

@@ -293,6 +293,11 @@ dialog::backdrop{background:#191a30a0;backdrop-filter:blur(2px)}
 .public-card h2{font-size:1.05rem}
 .public-card p{font-size:.85rem;line-height:1.42;color:var(--muted)}
 .public-card .table-wrap{border:1px solid var(--border);border-radius:8px}
+.auth-card{max-width:440px}
+.auth-form{display:grid;gap:13px}
+.auth-form .button{width:100%;margin-top:3px}
+.user-create{max-width:720px;padding:18px}
+.user-create h2{font-size:.98rem;margin-bottom:13px}
 .print-shell{padding:18px;max-width:740px;margin:0 auto}
 .print-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .print-sheet{background:#fff;margin-top:12px;padding:25px;border:1px solid var(--border);border-radius:9px;display:grid;gap:13px}

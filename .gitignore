@@ -5,3 +5,4 @@ outputs/
 .sites-checkout/
 .sites-runtime/
 .env
+.netlify/
