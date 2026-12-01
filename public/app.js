@@ -13,6 +13,12 @@ const cents = value => Math.round(Number(value || 0) * 100);
 const date = value => value ? shortDate.format(new Date(value.length === 10 ? `${value}T12:00:00-03:00` : value)).replace('.', '') : '—';
 const timestamp = value => value ? timeFormat.format(new Date(value)) : '—';
 const dateText = value => longDate.format(new Date(`${value}T12:00:00-03:00`));
+const addCalendarDays = (value, days) => {
+  const [year, month, day] = value.split('-').map(Number);
+  const result = new Date(Date.UTC(year, month - 1, day + days));
+  return `${result.getUTCFullYear()}-${String(result.getUTCMonth() + 1).padStart(2, '0')}-${String(result.getUTCDate()).padStart(2, '0')}`;
+};
+const warrantyDate = record => record.finalizedAt ? addCalendarDays(localDay(record.finalizedAt), 90) : '';
 const icon = name => `<i class="ph ph-${name}" aria-hidden="true"></i>`;
 const brand = `<div class="brand"><span class="brand-icon">${icon('printer')}</span><div><span class="brand-name">Mundo da Impressora</span><span class="brand-desc">Assistência técnica</span></div></div>`;
 
@@ -23,7 +29,8 @@ const navigation = [
   ] },
   { label: 'Gestão', pages: [
     ['agenda', 'Agenda técnica', 'calendar-blank'], ['contracts', 'Contratos e garantia', 'shield-check'],
-    ['finance', 'Financeiro', 'wallet'], ['reports', 'Relatórios', 'chart-bar']
+    ['finance', 'Financeiro', 'wallet'], ['reports', 'Relatórios', 'chart-bar'],
+    ['connections', 'Conectar contas', 'link-simple']
   ] }
 ];
 const pageInfo = new Map(navigation.flatMap(group => group.pages).map(page => [page[0], page]));
@@ -36,6 +43,7 @@ let mobile = false;
 let photos = [];
 let dragged = '';
 let submitting = false;
+let pendingCompletion = null;
 let searchReturn;
 const filters = { overview: { query: '', stage: '', view: 'list' }, orders: { query: '', stage: '', view: 'list' } };
 
@@ -65,7 +73,7 @@ const empty = (title, message = '', glyph = 'tray') => `<div class="empty">${ico
 const searchField = (key, value, placeholder) => `<label class="input-with-icon">${icon('magnifying-glass')}<input type="search" data-filter="${key}" value="${safe(value)}" aria-label="${safe(placeholder)}" placeholder="${safe(placeholder)}"></label>`;
 
 function renderShell() {
-  const active = state.orders.filter(item => item.stage < 6).length;
+  const active = state.orders.filter(item => item.stage < 5).length;
   const alerts = state.stock.filter(hasLowStock).length;
   app.innerHTML = `<div class="shell">
     <button type="button" class="mobile-shade ${mobile ? 'open' : ''}" data-action="menu" aria-label="Fechar menu"></button>
@@ -104,8 +112,8 @@ const metric = (label, value, note, glyph, theme = '', action = '', id = '') => 
 };
 
 function ordersMetric(active) {
-  const pending = state.orders.filter(item => [1, 2].includes(item.stage) && !item.approval).length;
-  const ready = state.orders.filter(item => item.stage === 5).length;
+  const pending = state.orders.filter(item => item.stage === 2 && !item.approval).length;
+  const ready = state.orders.filter(item => item.stage === 4).length;
   const paid = state.charges.filter(item => item.paidAt && localDay(item.paidAt).startsWith(meta.today.slice(0, 7)));
   return `<div class="metric-grid">
     ${metric('OS em aberto', active, 'Em acompanhamento', 'clipboard-text', '', 'orders-filter', 'open')}
@@ -172,8 +180,8 @@ function orderToolbar(key) {
 }
 
 function orderMatch(item, { stage, query }) {
-  if (stage === 'open' && item.stage === 6) return false;
-  if (stage === 'approval' && (![1, 2].includes(item.stage) || item.approval)) return false;
+  if (stage === 'open' && item.stage === 5) return false;
+  if (stage === 'approval' && (item.stage !== 2 || item.approval)) return false;
   if (stage && !['open', 'approval'].includes(stage) && item.stage !== Number(stage)) return false;
   const machine = equipment(item.equipmentId);
   return matches(query, [orderNumber(item), model(machine), machine.serial, client(item.clientId).name, item.issue, item.technician]);
@@ -198,10 +206,10 @@ function orderDisplay(key) {
     <tbody>${visible.map(item => {
       const machine = equipment(item.equipmentId);
       const person = client(item.clientId);
-      const late = item.due && item.due < meta.today && item.stage < 5;
+      const late = item.due && item.due < meta.today && item.stage < 4;
       return `<tr data-action="open-order" data-id="${safe(item.id)}">
         <td><span class="row-id">#${item.number}</span></td><td><span class="row-name">${safe(machine.brand)} ${safe(machine.model)}</span><span class="row-secondary">${safe(machine.technology)}</span></td><td class="secondary-column">${safe(person.name)}</td>
-        <td>${stageChip(item.stage)}</td><td class="${late ? 'danger-text' : 'muted'}">${date(item.due)}</td>
+        <td><div class="order-stage-cell">${stageChip(item.stage)}${item.stage === 3 ? button('Fechar', 'close-service', { id: item.id, glyph: 'check', css: 'small' }) : ''}</div></td><td class="${late ? 'danger-text' : 'muted'}">${date(item.due)}</td>
         <td class="record-actions">${iconButton(`Abrir OS ${item.number}`, 'open-order', 'dots-three', item.id)}</td>
       </tr>`;
     }).join('')}</tbody></table></div>
@@ -333,7 +341,7 @@ function directoryTable(key) {
     ]), 'Nenhuma visita encontrada')}`;
   }
   const contracts = state.contracts.filter(item => matches(q, [item.name, model(equipment(item.equipmentId)), equipment(item.equipmentId).serial]));
-  const warranties = state.orders.filter(item => item.finalizedAt && item.warrantyUntil &&
+  const warranties = state.orders.filter(item => item.finalizedAt &&
     matches(q, [orderNumber(item), model(equipment(item.equipmentId)), equipment(item.equipmentId).serial]));
   return `${table(['Contrato', 'Equipamento', 'Início', 'Fim', 'Mensalidade', 'Situação', ''], contracts.map(item => [
     recordName(item.name), safe(model(equipment(item.equipmentId))), date(item.start), date(item.end), money(item.monthly),
@@ -341,7 +349,7 @@ function directoryTable(key) {
   ]), 'Nenhum contrato encontrado')}
     ${panelHead('Garantias de reparo', 'Garantias registradas nas ordens concluídas')}
     ${table(['OS', 'Equipamento', 'Cobertura até', 'Situação', ''], warranties.map(item => [
-      orderNumber(item), safe(model(equipment(item.equipmentId))), date(item.warrantyUntil), item.warrantyUntil >= meta.today ? chip('Vigente', 5) : chip('Expirada', 0),
+      orderNumber(item), safe(model(equipment(item.equipmentId))), date(warrantyDate(item)), warrantyDate(item) >= meta.today ? chip('Vigente', 5) : chip('Expirada', 0),
       recordActions(iconButton('Abrir OS', 'open-order', 'clipboard-text', item.id))
     ]), 'Nenhuma garantia encontrada')}`;
 }
@@ -419,7 +427,37 @@ function renderPage(active) {
   if (page === 'orders') return orderPage();
   if (page === 'finance') return financePage();
   if (page === 'reports') return reportPage();
+  if (page === 'connections') return connectionsPage();
   return directoryPage(page);
+}
+
+function connectionsPage() {
+  return `${heading('Conectar contas', 'Conecte os canais usados para falar com seus clientes.')}
+    <div class="connection-grid">
+      <section class="panel connection-card">
+        <div class="connection-icon email">${icon('envelope-simple')}</div>
+        <div class="connection-copy"><div class="connection-title"><h2>E-mail</h2>${chip('Não conectado', 0)}</div>
+          <p>Envie orçamentos e ordens de serviço para o e-mail cadastrado do cliente.</p></div>
+        <div class="connection-actions">${button('Conectar Gmail', 'connect-account', { id: 'gmail', glyph: 'link-simple' })}${button('Conectar Outlook', 'connect-account', { id: 'outlook', glyph: 'link-simple' })}</div>
+      </section>
+      <section class="panel connection-card">
+        <div class="connection-icon whatsapp">${icon('whatsapp-logo')}</div>
+        <div class="connection-copy"><div class="connection-title"><h2>WhatsApp</h2>${chip('Não conectado', 0)}</div>
+          <p>Envie o PDF e o link de aprovação para o WhatsApp cadastrado do cliente.</p></div>
+        <div class="connection-actions">${button('Conectar WhatsApp Business', 'connect-account', { id: 'whatsapp', glyph: 'link-simple', css: 'primary' })}</div>
+      </section>
+    </div>
+    <section class="connection-security">${icon('shield-check')}<p><strong>Conexão segura</strong><br>Quando a integração for configurada, a autorização será feita pelo provedor. O sistema não pedirá a senha da sua conta.</p></section>`;
+}
+
+function connectAccount(provider) {
+  const configs = {
+    gmail: ['Conectar Gmail', 'A conexão do Gmail ainda precisa ser configurada para este sistema. Ela exige autorização segura do Google e configuração do serviço de envio no servidor.'],
+    outlook: ['Conectar Outlook', 'A conexão do Outlook ainda precisa ser configurada para este sistema. Ela exige autorização segura da Microsoft e configuração do serviço de envio no servidor.'],
+    whatsapp: ['Conectar WhatsApp Business', 'O envio integrado exige uma conta WhatsApp Business da Meta e a configuração segura da API no servidor. O WhatsApp pessoal não pode ser conectado diretamente por esta tela.']
+  };
+  const [title, details] = configs[provider] || configs.gmail;
+  openDialog(title, 'Nenhuma conta foi conectada.', `<div class="detail-list"><p>${safe(details)}</p><p class="muted">Até a configuração ser concluída, o envio continua abrindo uma mensagem preparada para você anexar o PDF e confirmar o envio.</p></div>`, button('Entendi', 'close', { css: 'primary' }), { width: 'narrow' });
 }
 
 function openDialog(title, subtitle, content, footer = '', options = {}) {
@@ -535,14 +573,14 @@ const notice = (message, variant = '') => `<p class="notice ${variant}">${icon(v
 function coverageFor(machineId, skipId = '') {
   const contracts = state.contracts.filter(item => item.equipmentId === machineId && item.start <= meta.today && item.end >= meta.today);
   const repairs = state.orders.filter(item => item.id !== skipId && item.equipmentId === machineId && item.finalizedAt);
-  const warranty = repairs.find(item => item.warrantyUntil >= meta.today);
+  const warranty = repairs.find(item => warrantyDate(item) >= meta.today);
   const recent = repairs.find(item => {
     const days = (Date.parse(meta.today) - Date.parse(localDay(item.finalizedAt))) / 86400000;
     return days >= 0 && days <= 30;
   });
   return [
     ...contracts.map(item => `Contrato vigente: ${item.name}, até ${date(item.end)}.`),
-    warranty ? `Garantia de reparo na ${orderNumber(warranty)} até ${date(warranty.warrantyUntil)}.` : '',
+    warranty ? `Garantia de reparo na ${orderNumber(warranty)} até ${date(warrantyDate(warranty))}.` : '',
     recent && recent.id !== warranty?.id ? `Reparo nos últimos 30 dias na ${orderNumber(recent)}.` : ''
   ].filter(Boolean).map(message => notice(message, 'warning')).join('');
 }
@@ -626,9 +664,7 @@ function orderForm(record, selected) {
       <div class="photo-grid" id="photo-grid">${pictures(disabled)}</div></fieldset>`,
     `<fieldset class="form-section full"><legend>Laudo técnico</legend>${formGrid([
       textarea('Diagnóstico', 'diagnosis', r.diagnosis, { disabled }), textarea('Procedimentos realizados', 'work', r.work, { disabled }),
-      textarea('Recomendações preventivas', 'recommendations', r.recommendations, { disabled }),
-      input('Garantia do reparo até', 'warrantyUntil', r.warrantyUntil, { type: 'date', disabled }),
-      amountInput('Comissão sobre mão de obra (%)', 'commission', r.commission ?? 0, { extra: 'min="0" max="100" step="1"', disabled })
+      ...(r.id ? [partsEditor(r, disabled)] : [])
     ])}</fieldset>`
   ]);
 }
@@ -644,7 +680,7 @@ function showOrder(id, tab = 'details') {
   if (!item) return;
   const machine = equipment(item.equipmentId);
   const tabs = `<div class="modal-tabs" aria-label="Informações da ordem">${[
-    ['details', 'Atendimento'], ['service', 'Andamento'], ['budget', 'Orçamento'], ['documents', 'Documentos']
+    ['details', 'Atendimento'], ['budget', 'Orçamento'], ['documents', 'Documentos']
   ].map(([key, label]) => `<button type="button" aria-selected="${key === tab}" data-action="order-tab" data-id="${safe(id)}" data-tab="${key}">${label}</button>`).join('')}</div>`;
   const options = { id, tabs, width: 'wide' };
   let content;
@@ -654,31 +690,66 @@ function showOrder(id, tab = 'details') {
     content = orderForm(item);
     if (!item.finalizedAt) {
       options.form = 'order';
-      footer = saveFooter('Salvar atendimento');
-    }
-  } else if (tab === 'service') {
-    const allowed = item.stage === 6 ? [6] : item.stage === 5 ? [5, 6] : item.quoteSentAt && !item.approval ? [0, 1, 2, 3, 4, 5] : [0, 3, 4, 5];
-    content = `<div class="detail-list">
-      <div class="summary-row">${stageChip(item.stage)} ${item.priority !== 'Normal' ? chip(item.priority, 3) : ''}</div>
-      <p><strong>Entrada</strong> ${date(item.entry)} · <strong>Previsão</strong> ${date(item.due)} · <strong>Técnico</strong> ${safe(item.technician || 'A definir')}</p>
-      ${item.finalizedAt ? `<p><strong>Conclusão</strong> ${timestamp(item.finalizedAt)}</p>` : ''}
-      ${item.stage < 6 ? select('Mover para', 'stage', allowed.map(value => [value, meta.stages[value]]), item.stage, { required: true, placeholder: '' }) : ''}
-      ${item.stage < 5 ? notice('Ao concluir o serviço, o sistema dará baixa nas peças e insumos do orçamento.', 'warning') : ''}
-      </div>`;
-    if (item.stage < 6) {
-      options.form = 'stage';
-      footer = saveFooter('Atualizar status');
+      footer = saveFooter(item.stage === 3 ? 'Concluir' : 'Salvar atendimento');
     }
   } else if (tab === 'budget') {
     content = budgetView(item);
-    if (!item.finalizedAt) {
-      options.form = 'budget';
-      footer = saveFooter('Salvar orçamento');
-    }
+    footer = '';
   } else {
     content = documentsView(item);
   }
   openDialog(`Ordem #${item.number}`, `${model(machine)} · ${client(item.clientId).name}`, content, footer, options);
+}
+
+function completionPreview(id, draft) {
+  const item = order(id);
+  const machine = equipment(item.equipmentId);
+  const person = client(item.clientId);
+  const parts = draft.budget.map(line => {
+    const stock = state.stock.find(record => record.id === line.stockId);
+    return { name: stock?.name ?? 'Peça ou insumo', quantity: line.quantity, price: line.price };
+  });
+  const totalValue = draft.labor + parts.reduce((sum, line) => sum + line.quantity * line.price, 0);
+  return `<article class="service-preview">
+    <header><span class="eyebrow">Prévia do PDF</span><h2>${orderNumber(item)}</h2><p>${safe(person.name)} · ${safe(model(machine))} · Série ${safe(machine.serial)}</p></header>
+    <section><h3>Serviço</h3>
+      <p><strong>Defeito relatado</strong>${safe(draft.issue || 'Não informado')}</p>
+      <p><strong>Diagnóstico</strong>${safe(draft.diagnosis || 'Não informado')}</p>
+      <p><strong>Procedimentos realizados</strong>${safe(draft.work || 'Não informado')}</p>
+    </section>
+    <section><h3>Peças e mão de obra</h3>
+      ${parts.length ? table(['Peça ou insumo', 'Qtd.', 'Unitário', 'Subtotal'], parts.map(line => [safe(line.name), line.quantity, money(line.price), money(line.quantity * line.price)])) : '<p>Nenhuma peça ou insumo registrado.</p>'}
+      <p><strong>Mão de obra</strong>${money(draft.labor)}</p>
+      <div class="total-line"><strong>Total</strong><output>${money(totalValue)}</output></div>
+    </section>
+    <section class="service-preview-warranty"><strong>Garantia do serviço até</strong><span>${date(addCalendarDays(meta.today, 90))}</span></section>
+  </article>`;
+}
+
+function quotePdfPreview(item) {
+  const machine = equipment(item.equipmentId);
+  const person = client(item.clientId);
+  return `<article class="service-preview quote-pdf-preview">
+    <header><span class="eyebrow">Prévia do PDF · ORÇAMENTO</span><h2>${orderNumber(item)}</h2><p>${safe(person.name)} · ${safe(model(machine))} · Série ${safe(machine.serial)}</p></header>
+    <section><h3>Atendimento</h3>
+      <p><strong>Defeito relatado</strong>${safe(item.issue || 'Não informado')}</p>
+      <p><strong>Diagnóstico</strong>${safe(item.diagnosis || 'Não informado')}</p>
+      <p><strong>Procedimentos realizados</strong>${safe(item.work || 'Não informado')}</p>
+    </section>
+    <section><h3>Peças e mão de obra</h3>
+      ${item.budget.length ? table(['Peça ou insumo', 'Qtd.', 'Unitário', 'Subtotal'], item.budget.map(line => [safe(line.name), line.quantity, money(line.price), money(line.quantity * line.price)])) : '<p>Nenhuma peça ou insumo registrado.</p>'}
+      <p><strong>Mão de obra</strong>${money(item.labor)}</p>
+      <div class="total-line"><strong>Total do orçamento</strong><output>${money(total(item))}</output></div>
+    </section>
+    <section class="quote-approval-note"><strong>Autorização do serviço</strong><span>O cliente poderá aprovar ou recusar pelo link enviado junto com este PDF.</span></section>
+  </article>`;
+}
+
+function openCompletionPreview(id, record, expectedVersion) {
+  pendingCompletion = { id, record, expectedVersion };
+  const footer = button('Salvar', 'save-completion', { glyph: 'download' }) +
+    button('Enviar para o cliente', 'send-completion', { glyph: 'paper-plane-tilt', css: 'primary' });
+  openDialog('Concluir ordem de serviço', 'Confira o PDF antes de salvar ou enviar.', completionPreview(id, record), footer, { width: 'wide' });
 }
 
 function budgetLine(line = {}) {
@@ -691,47 +762,266 @@ function budgetLine(line = {}) {
   </div>`;
 }
 
+function partsEditor(record, disabled = false) {
+  return `<fieldset class="form-section full parts-entry"><legend>Peças e insumos utilizados</legend>
+    ${disabled ? budgetLinesTable(record.budget) || '<p class="muted">Nenhuma peça ou insumo registrado.</p>' : `
+      <div id="budget-lines" class="budget-editor">${record.budget.map(budgetLine).join('')}</div>
+      <div class="parts-entry-action">${button('Adicionar peça ou insumo', 'add-line', { glyph: 'plus', extra: state.stock.length ? '' : 'disabled' })}</div>
+      ${priceInput('Mão de obra (R$)', 'labor', record.labor, { full: true })}
+      ${!state.stock.length ? notice('Cadastre peças ou insumos no estoque para incluí-los nesta ordem.') : ''}`}
+    ${disabled ? `<p class="muted"><strong>Mão de obra:</strong> ${money(record.labor)}</p>` : ''}
+  </fieldset>`;
+}
+
 function budgetLinesTable(lines) {
   return lines.length ? table(['Item', 'Qtd.', 'Preço', 'Subtotal'], lines.map(line => [
     safe(line.name), line.quantity, money(line.price), money(line.quantity * line.price)
   ])) : '';
 }
 
-function shareControls(item) {
-  if (meta.trackingRestricted) return notice('Neste site privado, o link exige uma conta autorizada. Você pode registrar a decisão do cliente nesta tela.', 'warning');
+async function createOrderPdf(item, kind = 'service') {
+  const { PDFDocument, StandardFonts, rgb } = await import('/pdf-lib.js');
+  const pdf = await PDFDocument.create();
+  const regular = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const pageSize = [595.28, 841.89];
+  let page;
+  let y;
+  const margin = 48;
+  const contentWidth = pageSize[0] - margin * 2;
+  const ink = rgb(0.16, 0.18, 0.25);
+  const muted = rgb(0.37, 0.40, 0.49);
+  const purple = rgb(0.38, 0.26, 0.78);
+  const addPage = () => { page = pdf.addPage(pageSize); y = pageSize[1] - 52; };
+  const line = (text, { size = 10, font = regular, color = ink, gap = 15 } = {}) => {
+    const words = String(text ?? '').replace(/\s+/g, ' ').trim().split(' ');
+    let current = '';
+    for (const word of words) {
+      const next = current ? `${current} ${word}` : word;
+      if (current && font.widthOfTextAtSize(next, size) > contentWidth) {
+        if (y < 52) addPage();
+        page.drawText(current, { x: margin, y, size, font, color });
+        y -= gap;
+        current = word;
+      } else current = next;
+    }
+    if (current) {
+      if (y < 52) addPage();
+      page.drawText(current, { x: margin, y, size, font, color });
+      y -= gap;
+    }
+  };
+  const section = title => {
+    y -= 9;
+    if (y < 72) addPage();
+    line(title.toLocaleUpperCase('pt-BR'), { size: 10, font: bold, color: purple, gap: 18 });
+  };
+  addPage();
+  line('MUNDO DA IMPRESSORA', { size: 10, font: bold, color: purple, gap: 24 });
+  line(`${kind === 'quote' ? 'ORCAMENTO' : 'ORDEM DE SERVICO'} ${orderNumber(item)}`, { size: 19, font: bold, gap: 27 });
+  const person = client(item.clientId);
+  const machine = equipment(item.equipmentId);
+  line(`Cliente: ${person.name}`, { size: 11, font: bold });
+  line(`Equipamento: ${model(machine)} | Serie: ${machine.serial}`, { color: muted });
+  if (kind === 'service') line(`Conclusao: ${date(localDay(item.finalizedAt))}`, { color: muted });
+  section('Atendimento');
+  line(`Defeito relatado: ${item.issue || 'Nao informado'}`);
+  line(`Diagnostico: ${item.diagnosis || 'Nao informado'}`);
+  line(`Procedimentos realizados: ${item.work || 'Nao informado'}`);
+  section('Pecas e mao de obra');
+  if (item.budget.length) {
+    for (const part of item.budget) line(`${part.quantity} x ${part.name} - ${money(part.price)} cada = ${money(part.quantity * part.price)}`);
+  } else line('Nenhuma peca ou insumo registrado.', { color: muted });
+  line(`Mao de obra: ${money(item.labor)}`);
+  line(`Total: ${money(total(item))}`, { size: 13, font: bold, color: purple, gap: 22 });
+  if (kind === 'service') {
+    section('Garantia');
+    line(`Garantia do servico ate ${date(warrantyDate(item))}.`, { size: 11, font: bold });
+    line('A garantia cobre o servico descrito nesta ordem.', { color: muted });
+  } else {
+    section('Autorizacao do servico');
+    line('Acesse o link enviado junto com este PDF para aprovar ou recusar o orcamento.');
+  }
+  return new File([await pdf.save()], `${kind === 'quote' ? 'Orcamento' : 'OS'}-${item.number}.pdf`, { type: 'application/pdf' });
+}
+
+async function createEntryPdf(item) {
+  const { PDFDocument, StandardFonts, rgb } = await import('/pdf-lib.js');
+  const pdf = await PDFDocument.create();
+  const pageSize = [595.28, 841.89];
+  const regular = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const ink = rgb(.16, .18, .25);
+  const purple = rgb(.38, .26, .78);
+  let page;
+  let y;
+  const startPage = () => { page = pdf.addPage(pageSize); y = pageSize[1] - 55; };
+  const line = (value, font = regular, size = 10, color = ink) => {
+    const plain = String(value ?? '—').normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^\x20-\x7E]/g, ' ');
+    const words = plain.split(/\s+/);
+    let current = '';
+    for (const word of words) {
+      const next = current ? `${current} ${word}` : word;
+      if (current && font.widthOfTextAtSize(next, size) > pageSize[0] - 96) {
+        if (y < 55) startPage();
+        page.drawText(current, { x: 48, y, size, font, color });
+        y -= 16;
+        current = word;
+      } else current = next;
+    }
+    if (current) {
+      if (y < 55) startPage();
+      page.drawText(current, { x: 48, y, size, font, color });
+      y -= 18;
+    }
+  };
+  startPage();
+  line('MUNDO DA IMPRESSORA', bold, 11, purple);
+  line(`COMPROVANTE DE ENTRADA ${orderNumber(item)}`, bold, 17);
+  line(`Cliente: ${client(item.clientId).name}`, bold, 11);
+  const machine = equipment(item.equipmentId);
+  line(`Equipamento: ${model(machine)} | Serie: ${machine.serial}`);
+  line(`Entrada: ${date(item.entry)} | Previsao: ${date(item.due)}`);
+  line(`Contador: ${item.meterIn ?? 'Nao informado'}`);
+  y -= 8;
+  line('DEFEITO RELATADO', bold, 10, purple);
+  line(item.issue || 'Nao informado');
+  y -= 8;
+  line('ACESSORIOS RECEBIDOS', bold, 10, purple);
+  line(item.accessories.join(', ') || 'Nenhum registrado');
+  y -= 8;
+  line('ACOMPANHE A ORDEM', bold, 10, purple);
+  line(publicLink(item));
+  return new File([await pdf.save()], `Comprovante-${item.number}.pdf`, { type: 'application/pdf' });
+}
+
+function downloadPdf(file) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function serviceSendOptions(item) {
+  const person = client(item.clientId);
+  const message = `Olá, ${person.name}. Segue o PDF da ${orderNumber(item)}. O serviço está pronto para retirada e a garantia vai até ${date(warrantyDate(item))}.`;
+  const email = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(`Ordem de serviço ${orderNumber(item)}`)}&body=${encodeURIComponent(message)}`;
+  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O PDF foi salvo no computador; anexe-o antes de enviar.</p><div class="send-channel-stack">
+    ${whatsappSendOption(person, message)}
+    ${person.email ? `<a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail · ${safe(person.email)}</a>` : missingClientContact(person, 'E-mail')}
+  </div>`;
+}
+
+function entryReceiptSendOptions(item) {
+  const person = client(item.clientId);
+  const message = `Olá, ${person.name}. Segue o comprovante de entrada da ${orderNumber(item)}. Acompanhe o atendimento por este link: ${publicLink(item)}`;
+  const email = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(`Comprovante de entrada ${orderNumber(item)}`)}&body=${encodeURIComponent(message)}`;
+  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O comprovante em PDF foi baixado; anexe-o antes de enviar. O link de acompanhamento já está no texto.</p><div class="send-channel-stack">
+    ${whatsappSendOption(person, message)}
+    ${person.email ? `<a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail · ${safe(person.email)}</a>` : missingClientContact(person, 'E-mail')}
+  </div>`;
+}
+
+function whatsappSendOption(person, message) {
+  const number = person.phone || '';
+  if (!number.trim()) return missingClientContact(person, 'WhatsApp');
+  const digits = number.replace(/\D/g, '');
+  const phone = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  const url = `https://wa.me/${encodeURIComponent(phone)}?text=${encodeURIComponent(message)}`;
+  return `<a class="button primary" href="${safe(url)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp-logo')}Enviar pelo WhatsApp · ${safe(number)}</a>`;
+}
+
+function missingClientContact(person, channel) {
+  return `<div class="missing-contact">${notice(`${channel} não cadastrado para o cliente desta OS.`)}${button('Atualizar contato do cliente', 'edit-client', { id: person.id, glyph: 'pencil-simple' })}</div>`;
+}
+
+async function sendEntryReceipt(id) {
+  try {
+    const item = order(id);
+    downloadPdf(await createEntryPdf(item));
+    openDialog('Enviar comprovante de entrada', `${orderNumber(item)} · ${client(item.clientId).name}`,
+      entryReceiptSendOptions(item), button('Fechar', 'close'), { width: 'narrow' });
+  } catch (error) {
+    toast(`Não foi possível preparar o comprovante: ${error.message}`, 'error');
+  }
+}
+
+async function finishOrderFromPreview(send) {
+  if (!pendingCompletion || submitting) return;
+  submitting = true;
+  const pending = pendingCompletion;
+  try {
+    const current = order(pending.id);
+    const pdfOrder = {
+      ...current, ...pending.record, finalizedAt: new Date().toISOString(), warrantyUntil: addCalendarDays(meta.today, 90),
+      budget: pending.record.budget.map(part => {
+        const stock = state.stock.find(entry => entry.id === part.stockId);
+        return { ...part, name: stock?.name ?? 'Peça ou insumo', type: stock?.type ?? '' };
+      })
+    };
+    const file = await createOrderPdf(pdfOrder);
+    await execute('order', pending.id, pending.record, pending.expectedVersion);
+    pending.expectedVersion = version;
+    await execute('stage', pending.id, { stage: 4 }, version);
+    pendingCompletion = null;
+    const item = order(pending.id);
+    downloadPdf(file);
+    if (send) {
+      openDialog('Enviar PDF para o cliente', `${orderNumber(item)} · ${client(item.clientId).name}`,
+        serviceSendOptions(item), button('Fechar', 'close'), { width: 'narrow' });
+    } else {
+      showOrder(pending.id, 'details');
+      toast('OS concluída e PDF salvo.');
+    }
+  } catch (error) {
+    formError(error);
+  } finally {
+    submitting = false;
+  }
+}
+
+function sendOptions(item) {
+  if (meta.trackingRestricted) return notice('O link de acompanhamento exige acesso autorizado neste site.');
   const person = client(item.clientId);
   const link = publicLink(item);
-  const content = `Olá, ${person.name}. O orçamento da ${orderNumber(item)} no valor de ${money(total(item))} está disponível em ${link}`;
-  const phone = person.phone.replace(/\D/g, '');
-  const whatsapp = phone.length === 10 || phone.length === 11 ? `55${phone}` : phone;
-  const href = `https://wa.me/${encodeURIComponent(whatsapp)}?text=${encodeURIComponent(content)}`;
+  const content = `Olá, ${person.name}. Segue o orçamento em PDF da ${orderNumber(item)} no valor de ${money(total(item))}. Acesse o link para aprovar ou recusar o serviço: ${link}`;
   const email = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(`Orçamento ${orderNumber(item)}`)}&body=${encodeURIComponent(content)}`;
-  return `<div class="toolbar-group">
-    <a class="button" href="${safe(href)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp-logo')}WhatsApp</a>
-    <a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail</a>
-    ${button('Copiar link', 'copy-link', { id: item.id, glyph: 'link' })}
+  return `<div class="send-channel-stack">
+    ${whatsappSendOption(person, content)}
+    ${person.email ? `<a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail · ${safe(person.email)}</a>` : missingClientContact(person, 'E-mail')}
   </div>`;
 }
 
 function budgetView(item) {
-  const approved = item.approval?.decision === 'Aprovado';
-  return `<div class="budget-editor">
-    ${item.approval ? notice(`Orçamento ${item.approval.decision.toLowerCase()} em ${timestamp(item.approval.at)}.`, approved ? '' : 'warning') : ''}
-    ${item.finalizedAt ? `<p class="muted">Mão de obra ${money(item.labor)}</p>${budgetLinesTable(item.budget)}` : `
-      <div class="two-col">${priceInput('Mão de obra (R$)', 'labor', item.labor)}</div>
-      <div id="budget-lines" class="budget-editor">${item.budget.map(budgetLine).join('')}</div>
-      <div>${button('Adicionar peça ou insumo', 'add-line', { glyph: 'plus', extra: state.stock.length ? '' : 'disabled' })}</div>
-      ${!state.stock.length ? notice('Cadastre peças ou insumos no estoque para incluí-los no orçamento.') : ''}`}
-    <div class="total-line"><strong>Total do orçamento</strong><output id="budget-total">${money(total(item))}</output></div>
-    ${!item.finalizedAt && item.approval ? notice('Ao salvar valores ou itens diferentes, será necessário disponibilizar o novo orçamento.') : ''}
-    ${!item.approval && !item.finalizedAt && total(item) > 0 && !item.quoteSentAt ?
-      `<div>${button('Disponibilizar para aprovação', 'send-quote', { id: item.id, glyph: 'paper-plane-tilt', css: 'secondary' })}</div>` : ''}
-    ${item.quoteSentAt && !item.approval ? `${notice(`Orçamento disponível desde ${timestamp(item.quoteSentAt)}. Compartilhe o link salvo com o cliente.`)}
-       ${shareControls(item)}<div class="toolbar-group">
-        ${button('Registrar aprovação', 'record-decision', { id: item.id, extra: 'data-decision="Aprovado"' })}
-        ${button('Registrar recusa', 'record-decision', { id: item.id, extra: 'data-decision="Recusado"' })}</div>` : ''}
-    ${item.approval?.decision === 'Recusado' && !item.finalizedAt ? `<div>${button('Reabrir orçamento', 'reopen-quote', { id: item.id })}</div>` : ''}
-  </div>`;
+  return `<section class="budget-ready">
+    ${quotePdfPreview(item)}
+    ${item.approval ? notice(`Orçamento ${item.approval.decision.toLowerCase()} em ${timestamp(item.approval.at)}.`) : ''}
+    ${button('Enviar PDF para o cliente', 'send-quote', { id: item.id, glyph: 'paper-plane-tilt', css: 'primary', extra: total(item) > 0 && !item.finalizedAt && !item.approval && !meta.trackingRestricted ? '' : 'disabled' })}
+  </section>`;
+}
+
+function openSendQuote(id) {
+  const item = order(id);
+  openDialog('Enviar orçamento', `${orderNumber(item)} · ${client(item.clientId).name}`,
+    sendOptions(item), button('Fechar', 'close'), { width: 'narrow' });
+}
+
+async function sendQuote(id) {
+  if (submitting) return;
+  submitting = true;
+  try {
+    if (!order(id).quoteSentAt) await execute('send-quote', id, {});
+    const file = await createOrderPdf(order(id), 'quote');
+    downloadPdf(file);
+    showOrder(id, 'budget');
+    openSendQuote(id);
+  } catch (error) {
+    formError(error);
+  } finally {
+    submitting = false;
+  }
 }
 
 function documentsView(item) {
@@ -826,7 +1116,7 @@ function openSearch() {
 
 function calculateBudget(form) {
   return {
-    labor: cents(form.elements.labor.value),
+    labor: form.elements.labor ? cents(form.elements.labor.value) : order(form.dataset.id).labor,
     budget: [...form.querySelectorAll('.budget-line')].map(row => ({
       stockId: row.querySelector('[name=stockId]').value,
       quantity: Number(row.querySelector('[name=quantity]').value),
@@ -878,9 +1168,16 @@ async function handleSubmit(event) {
     record.accessories = formData.getAll('accessories');
     record.checks = formData.getAll('checks');
     record.photos = photos;
+    record.labor = cents(record.labor);
+    record.budget = [...form.querySelectorAll('.budget-line')].map(row => ({
+      stockId: row.querySelector('[name=stockId]').value,
+      quantity: Number(row.querySelector('[name=quantity]').value),
+      price: cents(row.querySelector('[name=unitPrice]').value)
+    }));
   }
   if (command === 'budget') return dialogAction('budget', id, calculateBudget(form), 'Orçamento salvo.', 'budget');
   if (command === 'stage') return dialogAction('stage', id, record, 'Status atualizado.', 'service');
+  if (command === 'order' && id && order(id).stage === 3) return openCompletionPreview(id, record, Number(target.dataset.version));
   submitting = true;
   form.querySelector('button[type=submit]').disabled = true;
   try {
@@ -891,9 +1188,15 @@ async function handleSubmit(event) {
       toast(command === 'client' ? 'Cliente cadastrado e selecionado.' : 'Equipamento cadastrado e selecionado.');
       return;
     }
-    if (command === 'order') showOrder(newId, 'service');
+    if (command === 'order' && id) {
+      showOrder(newId, 'details');
+      toast('Atendimento salvo; status mantido.');
+    } else if (command === 'order') {
+      showOrder(newId, 'details');
+      toast('Ordem de serviço aberta.');
+    }
     else target.close();
-    toast(command === 'payment' ? 'Recebimento registrado.' : command === 'order' && !id ? 'Ordem de serviço aberta.' : 'Cadastro salvo.');
+    if (command !== 'order') toast(command === 'payment' ? 'Recebimento registrado.' : 'Cadastro salvo.');
   } catch (error) {
     formError(error, target);
   } finally {
@@ -947,6 +1250,7 @@ function handleClick(event) {
       return;
     }
     case 'new-order': return newOrder(id);
+    case 'connect-account': return connectAccount(id);
     case 'register-order-party': {
       const clientId = target.closest('form').elements.clientId.value;
       if (id === 'equipment' && !clientId) return;
@@ -974,14 +1278,12 @@ function handleClick(event) {
       return;
     case 'remove-line':
       target.closest('.budget-line').remove();
-      return updateTotal();
-    case 'send-quote': {
-      const record = order(id);
-      const calculated = calculateBudget(dialog.querySelector('[data-form=budget]'));
-      const lines = record.budget.map(({ stockId, quantity, price }) => ({ stockId, quantity, price }));
-      if (calculated.labor !== record.labor || JSON.stringify(calculated.budget) !== JSON.stringify(lines)) return formError(new Error('Salve as alterações do orçamento antes de compartilhar.'));
-      return dialogAction('send-quote', id, {}, 'Orçamento disponível para aprovação.', 'budget');
-    }
+      if (target.closest('[data-form=budget]')) return updateTotal();
+      return;
+    case 'send-quote': return sendQuote(id);
+    case 'close-service': return dialogAction('stage', id, { stage: 4 }, 'Equipamento pronto para ser retirado.');
+    case 'save-completion': return finishOrderFromPreview(false);
+    case 'send-completion': return finishOrderFromPreview(true);
     case 'record-decision':
       return dialogAction('decision', id, { decision }, 'Decisão registrada.', 'budget');
     case 'reopen-quote':
@@ -1001,6 +1303,8 @@ function handleClick(event) {
     case 'clear-demo':
       return dialogAction('clear-demo', '', {}, 'Dados de demonstração removidos.');
     case 'print': return window.print();
+    case 'send-entry': return sendEntryReceipt(id);
+    case 'back-orders': return location.assign('/#orders');
     case 'tracking-decision': return trackingDecision(decision);
   }
 }
@@ -1019,12 +1323,12 @@ function handleInput(event) {
   } else if (directorySpecs[key]) {
     listSearch[key] = input.value;
     document.querySelector('#directory-table').innerHTML = directoryTable(key);
-  } else if (input.closest('[data-form=budget]')) {
+  } else if (input.closest('[data-form=budget], [data-form=order]') && input.closest('.budget-line')) {
     if (input.name === 'stockId') {
       const stock = state.stock.find(item => item.id === input.value);
       if (stock) input.closest('.budget-line').querySelector('[name=unitPrice]').value = currencyField(stock.price);
     }
-    updateTotal();
+    if (input.closest('[data-form=budget]')) updateTotal();
   }
 }
 
@@ -1110,7 +1414,8 @@ function renderTracking(record) {
   trackingRevision = quote?.revision;
   app.innerHTML = `<main class="public-shell"><article class="panel public-card">
     ${brand}<div><h1>Acompanhar ordem #${record.number}</h1><p>${safe(record.machine)}</p></div>
-    <div class="summary-row">${chip(record.stage, ['Aguardando avaliação','Orçamento enviado','Aguardando aprovação','Aguardando peça','Em bancada','Pronto para retirada','Entregue'].indexOf(record.stage))}</div>
+    <div class="summary-row">${chip(record.stage, record.stageIndex)}</div>
+    ${record.quoteSentAt && !quote?.approval ? '<p class="tracking-hint">Verifique seu WhatsApp ou a caixa de entrada do e-mail (seu orçamento já foi enviado).</p>' : ''}
     <p>Entrada em <strong>${date(record.entry)}</strong> · Previsão de entrega <strong>${date(record.due)}</strong></p>
     ${quote ? `<h2>Orçamento</h2><p>Mão de obra <strong>${money(quote.labor)}</strong></p>${budgetLinesTable(quote.items)}
       <div class="total-line"><strong>Total</strong><strong>${money(quote.total)}</strong></div>
@@ -1159,7 +1464,10 @@ function renderPrint(kind, id) {
       <p class="tracking-hint"><strong>Acompanhe o atendimento</strong><br><a href="${safe(publicLink(item))}">${safe(publicLink(item))}</a></p>
       <img width="120" height="120" src="/api/media/qr/${safe(item.id)}" alt="QR Code para acompanhar a ordem"></section>`;
   }
-  app.innerHTML = `<main class="print-shell">${button('Imprimir', 'print', { css: 'primary', glyph: 'printer' })}${sheet}</main>`;
+  const actions = kind === 'entrada'
+    ? button('Enviar', 'send-entry', { glyph: 'paper-plane-tilt', css: 'primary', id: item.id }) + button('Voltar', 'back-orders', { glyph: 'arrow-left' }) + button('Imprimir', 'print', { glyph: 'printer' })
+    : button('Imprimir', 'print', { css: 'primary', glyph: 'printer' });
+  app.innerHTML = `<main class="print-shell"><div class="print-actions">${actions}</div>${sheet}</main>`;
 }
 
 async function initialize() {

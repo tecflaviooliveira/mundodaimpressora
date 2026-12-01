@@ -2,15 +2,17 @@ import { toSVG } from 'bwip-js/generic';
 import html from 'bancada-asset:public/index.html';
 import css from 'bancada-asset:public/style.css';
 import app from 'bancada-asset:public/app.js';
+import pdfLib from 'bancada-asset:node_modules/pdf-lib/dist/pdf-lib.esm.min.js';
 import icons from 'bancada-asset:node_modules/@phosphor-icons/web/src/regular/style.css';
 import iconFont from 'bancada-binary:node_modules/@phosphor-icons/web/src/regular/Phosphor.woff2';
 import interFont from 'bancada-binary:node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2';
-import { decide, emptyData, Invalid, itemTypes, localDate, mutate, paymentMethods, priorities, sampleData, stages, technologies, total } from './model.mjs';
+import { advanceTimedStages, decide, emptyData, Invalid, itemTypes, localDate, mutate, paymentMethods, priorities, sampleData, stages, technologies, total } from './model.mjs';
 
 const collections = ['clients', 'equipment', 'stock', 'orders', 'visits', 'contracts', 'charges'];
 const assets = new Map([
   ['/style.css', [css, 'text/css; charset=utf-8']],
   ['/app.js', [app, 'text/javascript; charset=utf-8']],
+  ['/pdf-lib.js', [pdfLib, 'text/javascript; charset=utf-8']],
   ['/icons.css', [icons, 'text/css; charset=utf-8']],
   ['/Phosphor.woff2', [iconFont, 'font/woff2']],
   ['/inter.woff2', [interFont, 'font/woff2']]
@@ -114,6 +116,12 @@ async function transition(env, expected, update) {
   return { state, version: version + 1, result };
 }
 
+async function refreshTimedStages(env) {
+  const snapshot = await readState(env);
+  const draft = structuredClone(snapshot.state);
+  if (advanceTimedStages(draft)) await transition(env, snapshot.version, advanceTimedStages);
+}
+
 const findOrder = (state, id) => state.orders.find(item => item.id === id);
 const trackingOrigin = (origin, env) => env.BANCADA_PUBLIC_URL ? new URL(env.BANCADA_PUBLIC_URL).origin : origin;
 const meta = (origin, env) => ({ stages, technologies, priorities, itemTypes, paymentMethods, today: localDate(), publicOrigin: trackingOrigin(origin, env), hosted: true, trackingRestricted: !env.BANCADA_PUBLIC_URL });
@@ -123,7 +131,7 @@ function publicView(order, machine) {
     labor: order.labor, items: order.budget.map(({ name, quantity, price }) => ({ name, quantity, price })),
     total: total(order), approval: order.approval, available: !order.approval && !order.finalizedAt, revision: order.quoteToken
   } : null;
-  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], entry: order.entry, due: order.due, quote };
+  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due, quote, quoteSentAt: order.quoteSentAt };
 }
 
 async function publicRecord(DB, token) {
@@ -173,6 +181,7 @@ async function readBody(request) {
 async function route(request, env) {
   const { pathname: path, origin, searchParams } = new URL(request.url);
   const method = request.method;
+  if (method === 'GET' && (path === '/api/state' || trackingPage.test(path) || trackingApi.test(path))) await refreshTimedStages(env);
   if (method === 'GET' && assets.has(path)) return respond(...assets.get(path), 200, { 'Cache-Control': 'public, max-age=300' });
   if (method === 'GET' && trackingPage.test(path)) return respond(html, htmlType);
   const tracking = path.match(trackingApi);

@@ -1,8 +1,8 @@
 const randomUUID = () => crypto.randomUUID();
 
 export const stages = [
-  'Aguardando avaliação', 'Orçamento enviado', 'Aguardando aprovação',
-  'Aguardando peça', 'Em bancada', 'Pronto para retirada', 'Entregue'
+  'Aguardando avaliação técnica', 'Equipamento em análise técnica', 'Aguardando aprovação do cliente',
+  'Serviço em andamento', 'Equipamento pronto para ser retirado', 'Entregue'
 ];
 
 export const technologies = ['Jato de tinta', 'Laser', 'Térmica', 'Tanque de tinta', 'Matricial'];
@@ -11,6 +11,11 @@ export const itemTypes = ['Peça', 'Insumo'];
 export const paymentMethods = ['Pix', 'Dinheiro', 'Cartão', 'Transferência', 'Outro'];
 export const timezone = 'America/Sao_Paulo';
 export const localDate = (date = new Date()) => new Intl.DateTimeFormat('sv-SE', { timeZone: timezone }).format(date);
+const addDays = (value, days) => {
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + days));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+};
 
 const demoDate = (offset) => {
   const date = new Date();
@@ -57,28 +62,29 @@ export function sampleData() {
     clients, equipment, stock, orders: [], visits: [], contracts: [], charges: [],
     activities: [], sequence: 1061, demo: true
   };
-  const pattern = [4, 2, 3, 5, 0, 1, 4, 0, 2, 0, 5, 3, 6, 6, 6];
+  const pattern = [3, 2, 3, 4, 0, 2, 3, 0, 2, 0, 4, 3, 5, 5, 5];
   state.orders = pattern.map((stage, i) => {
-    const closed = stage >= 5;
+    const closed = stage >= 4;
     const equipmentId = equipment[i % equipment.length].id;
     const entry = demoDate(-(Math.floor(i / 2) + 1));
     return {
       id: `o${i + 1}`, number: 1060 - i, equipmentId, clientId: equipment[i % equipment.length].clientId,
-      stage, priority: i === 2 ? 'Urgente' : i === 4 ? 'Alta' : 'Normal', token: randomUUID(),
+      stage, stageVersion: 2, priority: i === 2 ? 'Urgente' : i === 4 ? 'Alta' : 'Normal', token: randomUUID(),
+      createdAt: new Date(`${entry}T15:00:00-03:00`).toISOString(),
       entry, due: demoDate([1, 3, 5, 0, 2, 4][i % 6]), technician: stage >= 2 ? ['Ana Lima', 'Paulo Reis'][i % 2] : '',
       issue: faults[i % faults.length], accessories: ['Cabo de força'], checks: [], photos: [],
       meterIn: 3200 + i * 120, meterOut: closed ? 3210 + i * 120 : null,
       diagnosis: closed ? 'Limpeza e calibração do conjunto de impressão.' : '',
       work: closed ? 'Limpeza, remontagem e testes de impressão.' : '',
-      recommendations: '', budget: [], labor: closed ? [32000, 48500, 94000][i % 3] : [1, 2].includes(stage) ? 19500 : 0,
-      quoteSentAt: [1, 2].includes(stage) ? new Date(`${entry}T15:00:00-03:00`).toISOString() : null,
-      quoteToken: [1, 2].includes(stage) ? randomUUID() : null,
+      budget: [], labor: closed ? [32000, 48500, 94000][i % 3] : stage === 2 ? 19500 : 0,
+      quoteSentAt: stage === 2 ? new Date(`${entry}T15:00:00-03:00`).toISOString() : null,
+      quoteToken: stage === 2 ? randomUUID() : null,
       approval: stage >= 3 ? { decision: 'Aprovado', at: new Date(`${entry}T15:00:00-03:00`).toISOString() } : null,
-      finalizedAt: closed ? `${stage === 6 ? demoDate(-2) : demoDate(0)}T10:00:00-03:00` : null,
-      warrantyUntil: closed ? demoDate(65 - i) : '', commission: 10
+      finalizedAt: closed ? `${stage === 5 ? demoDate(-2) : demoDate(0)}T10:00:00-03:00` : null,
+      warrantyUntil: closed ? addDays(stage === 5 ? demoDate(-2) : demoDate(0), 90) : '', commission: 10
     };
   });
-  state.charges = state.orders.filter(order => order.stage === 6).map((order, i) => ({
+  state.charges = state.orders.filter(order => order.stage === 5).map((order, i) => ({
     id: `f${i + 1}`, orderId: order.id, number: order.number, clientId: order.clientId,
     total: order.labor, technician: order.technician, commission: Math.round(order.labor * .1),
     status: 'Pago', openedAt: `${demoDate(0)}T10:00:00-03:00`, paidAt: `${demoDate(0)}T11:00:00-03:00`, method: 'Pix'
@@ -180,7 +186,7 @@ function saveContract(state, id, source) {
 function updateOrder(state, id, source) {
   const order = id ? findBy(state.orders, id, 'Ordem de serviço') : null;
   requireValue(!order?.finalizedAt, 'A OS já foi concluída.');
-  const editable = fields(source, ['equipmentId', 'entry', 'due', 'priority', 'technician', 'issue', 'diagnosis', 'work', 'recommendations', 'warrantyUntil']);
+  const editable = fields(source, ['equipmentId', 'entry', 'due', 'priority', 'technician', 'issue', 'diagnosis', 'work']);
   const machine = findBy(state.equipment, editable.equipmentId, 'Equipamento');
   requireValue(!order || order.equipmentId === machine.id, 'O equipamento fica vinculado à OS após a abertura.');
   if (!order && source.clientId !== undefined) {
@@ -188,12 +194,10 @@ function updateOrder(state, id, source) {
   }
   requireValue(editable.issue && validDate(editable.entry), 'Informe o defeito relatado e a data de entrada.');
   requireValue(!editable.due || validDate(editable.due) && editable.due >= editable.entry, 'Informe uma previsão igual ou posterior à entrada.');
-  requireValue(!editable.warrantyUntil || validDate(editable.warrantyUntil) && editable.warrantyUntil >= editable.entry, 'Informe uma data de garantia válida.');
   requireValue(priorities.includes(editable.priority), 'Selecione a urgência.');
   editable.meterIn = optionalCount(source.meterIn, 'Contador de entrada');
   editable.meterOut = optionalCount(source.meterOut, 'Contador de saída');
   requireValue(editable.meterIn == null || editable.meterOut == null || editable.meterOut >= editable.meterIn, 'O contador de saída deve ser igual ou superior ao de entrada.');
-  editable.commission = count(source.commission ?? 0, 'Comissão', 100);
   editable.accessories = Array.isArray(source.accessories) ? source.accessories.slice(0, 20).map(value => clean(value, 100)).filter(Boolean) : [];
   editable.checks = Array.isArray(source.checks) ? source.checks.slice(0, 20).map(value => clean(value, 100)).filter(Boolean) : [];
   editable.photos = Array.isArray(source.photos) ? source.photos : [];
@@ -201,11 +205,14 @@ function updateOrder(state, id, source) {
     typeof photo === 'string' && photo.length < 1_500_000 && (
       /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(photo) || /^\/api\/media\/photo\/[\da-f]{64}$/i.test(photo)
     )), 'Envie até seis fotos JPEG, PNG ou WebP de até 1 MB cada.');
-  if (order) Object.assign(order, editable);
+  if (order) {
+    Object.assign(order, editable);
+    if (Array.isArray(source.budget)) updateBudget(state, order, { labor: source.labor ?? order.labor, budget: source.budget });
+  }
   else {
     const newOrder = {
-      ...editable, id: randomUUID(), clientId: machine.clientId, number: state.sequence++, stage: 0, token: randomUUID(),
-      labor: 0, budget: [], approval: null, quoteSentAt: null, finalizedAt: null
+      ...editable, id: randomUUID(), clientId: machine.clientId, number: state.sequence++, stage: 0, stageVersion: 2, token: randomUUID(), createdAt: new Date().toISOString(),
+      labor: 0, budget: [], approval: null, quoteSentAt: null, finalizedAt: null, commission: 10
     };
     state.orders.unshift(newOrder);
     log(state, newOrder, 'aberta');
@@ -217,6 +224,30 @@ function updateOrder(state, id, source) {
 function log(state, order, text) {
   state.activities.unshift({ number: order.number, text, at: new Date().toISOString() });
   state.activities.length = Math.min(state.activities.length, 50);
+}
+
+export function advanceTimedStages(state, now = Date.now()) {
+  let changed = false;
+  for (const order of state.orders) {
+    if (order.stageVersion !== 2) {
+      if (order.stage === 1 && order.quoteSentAt) order.stage = 2;
+      else if (order.stage === 4) order.stage = 3;
+      else if (order.stage === 5) order.stage = 4;
+      else if (order.stage === 6) order.stage = 5;
+      order.stageVersion = 2;
+      changed = true;
+    }
+    if (!order.createdAt) {
+      order.createdAt = order.openedAt || new Date(now).toISOString();
+      changed = true;
+    }
+    if (order.stage === 0 && now - Date.parse(order.createdAt) >= 60 * 60 * 1000) {
+      order.stage = 1;
+      log(state, order, 'iniciada a análise técnica automaticamente');
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function updateBudget(state, order, source) {
@@ -235,7 +266,7 @@ function updateBudget(state, order, source) {
   order.approval = null;
   order.quoteSentAt = null;
   order.quoteToken = null;
-  if (order.stage === 1 || order.stage === 2) order.stage = 0;
+  if (order.stage === 2) order.stage = 1;
 }
 
 function finalize(state, order) {
@@ -249,7 +280,8 @@ function finalize(state, order) {
     item.amount -= quantity;
   }
   order.finalizedAt = new Date().toISOString();
-  order.stage = 5;
+  order.warrantyUntil = addDays(localDate(new Date(order.finalizedAt)), 90);
+  order.stage = 4;
   log(state, order, 'concluída');
 }
 
@@ -257,7 +289,7 @@ export function decide(state, order, decision) {
   requireValue(!order.finalizedAt && order.quoteSentAt && !order.approval && total(order) > 0, 'Este orçamento não está disponível para decisão.');
   requireValue(['Aprovado', 'Recusado'].includes(decision), 'Decisão inválida.');
   order.approval = { decision, at: new Date().toISOString() };
-  if (decision === 'Aprovado' && order.stage <= 2) order.stage = 4;
+  if (decision === 'Aprovado') order.stage = 3;
   log(state, order, `com orçamento ${decision.toLowerCase()}`);
 }
 
@@ -303,7 +335,7 @@ export function mutate(state, command, data) {
         order.quoteToken = randomUUID();
         log(state, order, 'com orçamento disponibilizado');
       }
-      order.stage = 1;
+      order.stage = 2;
       return;
     case 'decision': return decide(state, order, record.decision);
     case 'reopen-quote':
@@ -311,16 +343,21 @@ export function mutate(state, command, data) {
       order.approval = null;
       order.quoteSentAt = null;
       order.quoteToken = null;
-      order.stage = 0;
+      order.stage = 1;
       return;
     case 'stage': {
-      const stage = count(record.stage, 'Status', 6);
+      const stage = count(record.stage, 'Status', 5);
       if (stage === order.stage) return;
-      if (stage === 5) return finalize(state, order);
-      if (stage === 6) requireValue(order.stage === 5, 'Conclua o serviço antes de registrar a entrega.');
+      if (stage === 4) {
+        requireValue(order.stage === 3, 'O serviço precisa estar em andamento para ser concluído.');
+        return finalize(state, order);
+      }
+      if (stage === 5) requireValue(order.stage === 4, 'Conclua o serviço antes de registrar a entrega.');
       else {
         requireValue(!order.finalizedAt, 'Uma OS concluída só pode seguir para a entrega.');
-        if (stage === 1 || stage === 2) requireValue(order.quoteSentAt && !order.approval, 'Disponibilize o orçamento na aba Orçamento.');
+        if (stage === 2) requireValue(order.quoteSentAt && !order.approval, 'Disponibilize o orçamento na aba Orçamento.');
+        if (stage === 3) requireValue(order.approval?.decision === 'Aprovado' || total(order) === 0, 'Aprove o orçamento antes de iniciar o serviço.');
+        requireValue(![1, 2, 3].includes(stage), 'Este status é alterado automaticamente pelo sistema.');
       }
       order.stage = stage;
       log(state, order, `movida para ${stages[stage]}`);

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
 import bwipjs from 'bwip-js';
-import { decide, emptyData, Invalid, itemTypes, localDate, mutate, paymentMethods, priorities, sampleData, stages, technologies, total } from './model.mjs';
+import { advanceTimedStages, decide, emptyData, Invalid, itemTypes, localDate, mutate, paymentMethods, priorities, sampleData, stages, technologies, total } from './model.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const port = Number(process.env.PORT || 4317);
@@ -53,6 +53,13 @@ function transition(expectedVersion, update) {
   }
 }
 
+function refreshTimedStages() {
+  const { state } = readState();
+  if (state.orders.some(order => order.stageVersion !== 2 || !order.createdAt || order.stage === 0 && Date.now() - Date.parse(order.createdAt) >= 60 * 60 * 1000)) {
+    transition(null, advanceTimedStages);
+  }
+}
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -88,7 +95,7 @@ function publicView(state, token) {
     labor: order.labor, items: order.budget.map(({ name, quantity, price }) => ({ name, quantity, price })),
     total: total(order), approval: order.approval, available: !order.approval && !order.finalizedAt, revision: order.quoteToken
   } : null;
-  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], entry: order.entry, due: order.due, quote };
+  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due, quote, quoteSentAt: order.quoteSentAt };
 }
 
 async function requestJson(req) {
@@ -121,6 +128,7 @@ async function staticFile(path, res) {
 
 const assets = new Map([
   ['/style.css', 'public/style.css'], ['/app.js', 'public/app.js'],
+  ['/pdf-lib.js', 'node_modules/pdf-lib/dist/pdf-lib.esm.min.js'],
   ['/icons.css', 'node_modules/@phosphor-icons/web/src/regular/style.css'],
   ['/Phosphor.woff2', 'node_modules/@phosphor-icons/web/src/regular/Phosphor.woff2'],
   ['/inter.woff2', 'node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2']
@@ -129,6 +137,7 @@ const assets = new Map([
 async function serve(req, res, restrict) {
   const path = new URL(req.url, 'http://localhost').pathname;
   const method = req.method;
+  if (method === 'GET' && (path === '/api/state' || trackingApi.test(path))) refreshTimedStages();
   if (method === 'GET' && assets.has(path)) return staticFile(assets.get(path), res);
   if (method === 'GET' && (publicPage.test(path) || !restrict && (path === '/' || printPage.test(path)))) {
     return staticFile('public/index.html', res);
