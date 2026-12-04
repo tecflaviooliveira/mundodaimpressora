@@ -167,9 +167,9 @@ function dashboard(active) {
         ${orderToolbar('overview')}
         <div id="order-display">${orderDisplay('overview')}</div>
       </section>
-      <aside class="dashboard-side" aria-label="Alertas da operação">${stockSummary()}</aside>
     </div>
-    ${distribution(active)}`;
+    ${distribution(active)}
+    ${stockSummary()}`;
 }
 
 function orderToolbar(key) {
