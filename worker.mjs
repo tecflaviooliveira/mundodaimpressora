@@ -6,9 +6,9 @@ import pdfLib from 'bancada-asset:node_modules/pdf-lib/dist/pdf-lib.esm.min.js';
 import icons from 'bancada-asset:node_modules/@phosphor-icons/web/src/regular/style.css';
 import iconFont from 'bancada-binary:node_modules/@phosphor-icons/web/src/regular/Phosphor.woff2';
 import interFont from 'bancada-binary:node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2';
-import { advanceTimedStages, decide, emptyData, Invalid, itemTypes, localDate, mutate, paymentMethods, priorities, sampleData, stages, technologies, total } from './model.mjs';
+import { migrateOrderStages, decide, emptyData, Invalid, itemTypes, localDate, mutate, paymentMethods, priorities, sampleData, stages, technologies, total } from './model.mjs';
 
-const collections = ['clients', 'equipment', 'stock', 'orders', 'visits', 'contracts', 'charges'];
+const collections = ['clients', 'equipment', 'stock', 'orders', 'visits', 'contracts', 'charges', 'branding'];
 const assets = new Map([
   ['/style.css', [css, 'text/css; charset=utf-8']],
   ['/app.js', [app, 'text/javascript; charset=utf-8']],
@@ -22,6 +22,7 @@ const trackingPage = /^\/acompanhar\/([\da-f-]{36})$/i;
 const trackingApi = /^\/api\/tracking\/([\da-f-]{36})$/i;
 const printPage = /^\/imprimir\/(entrada|etiqueta|cobranca)\/([\w-]+)$/;
 const photoPath = /^\/api\/media\/photo\/([\da-f]{64})$/i;
+const logoPath = /^\/api\/media\/logo\/([\da-f]{64})$/i;
 
 const headers = {
   'X-Content-Type-Options': 'nosniff',
@@ -93,6 +94,17 @@ async function movePhotosToBucket(env, order) {
   }
 }
 
+async function moveBrandingLogoToBucket(env, state) {
+  const branding = state.branding.find(item => item.id === 'primary');
+  const data = branding?.logo.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/i);
+  if (!data) return;
+  const bytes = Uint8Array.from(atob(data[2]), char => char.charCodeAt(0));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const key = Array.from(hash, value => value.toString(16).padStart(2, '0')).join('');
+  await env.BUCKET.put(key, bytes, { httpMetadata: { contentType: data[1] } });
+  branding.logo = `/api/media/logo/${key}`;
+}
+
 async function transition(env, expected, update) {
   const { DB } = env;
   const { version, state } = await readState(env);
@@ -116,30 +128,31 @@ async function transition(env, expected, update) {
   return { state, version: version + 1, result };
 }
 
-async function refreshTimedStages(env) {
+async function migrateOrderStagesIfNeeded(env) {
   const snapshot = await readState(env);
   const draft = structuredClone(snapshot.state);
-  if (advanceTimedStages(draft)) await transition(env, snapshot.version, advanceTimedStages);
+  if (migrateOrderStages(draft)) await transition(env, snapshot.version, migrateOrderStages);
 }
 
 const findOrder = (state, id) => state.orders.find(item => item.id === id);
 const trackingOrigin = (origin, env) => env.BANCADA_PUBLIC_URL ? new URL(env.BANCADA_PUBLIC_URL).origin : origin;
 const meta = (origin, env) => ({ stages, technologies, priorities, itemTypes, paymentMethods, today: localDate(), publicOrigin: trackingOrigin(origin, env), hosted: true, trackingRestricted: !env.BANCADA_PUBLIC_URL });
 
-function publicView(order, machine) {
+function publicView(order, machine, logo = '') {
   const quote = order.quoteSentAt && total(order) > 0 ? {
     labor: order.labor, items: order.budget.map(({ name, quantity, price }) => ({ name, quantity, price })),
     total: total(order), approval: order.approval, available: !order.approval && !order.finalizedAt, revision: order.quoteToken
   } : null;
-  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due, quote, quoteSentAt: order.quoteSentAt };
+  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due, quote, quoteSentAt: order.quoteSentAt, logo };
 }
 
 async function publicRecord(DB, token) {
-  const row = await DB.prepare(`SELECT service.payload AS service, machine.payload AS machine FROM records AS service
+  const row = await DB.prepare(`SELECT service.payload AS service, machine.payload AS machine, branding.payload AS branding FROM records AS service
     JOIN records AS machine ON machine.collection='equipment' AND machine.id=json_extract(service.payload, '$.equipmentId')
+    LEFT JOIN records AS branding ON branding.collection='branding' AND branding.id='primary'
     WHERE service.tracking_token = ?`).bind(token).first();
   if (!row) throw trackingMissing();
-  return publicView(JSON.parse(row.service), JSON.parse(row.machine));
+  return publicView(JSON.parse(row.service), JSON.parse(row.machine), row.branding ? JSON.parse(row.branding).logo : '');
 }
 
 function authorized(request, env) {
@@ -222,7 +235,7 @@ async function route(request, env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS app_users (id TEXT PRIMARY KEY NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin','technician')), active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)"),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS app_sessions (token_hash TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL)')
   ]);
-  if (method === 'GET' && (path === '/api/state' || trackingPage.test(path) || trackingApi.test(path))) await refreshTimedStages(env);
+  if (method === 'GET' && (path === '/api/state' || trackingPage.test(path) || trackingApi.test(path))) await migrateOrderStagesIfNeeded(env);
   if (method === 'GET' && assets.has(path)) return respond(...assets.get(path), 200, { 'Cache-Control': 'public, max-age=300' });
   if (method === 'GET' && trackingPage.test(path)) return respond(html, htmlType);
   const tracking = path.match(trackingApi);
@@ -234,9 +247,15 @@ async function route(request, env) {
       if (!item) throw trackingMissing();
       if (!item.quoteToken || item.quoteToken !== body.revision) throw new HttpError(409, 'O orçamento mudou. Confira os valores atualizados.');
       decide(state, item, body.decision);
-      return publicView(item, state.equipment.find(machine => machine.id === item.equipmentId));
+      return publicView(item, state.equipment.find(machine => machine.id === item.equipmentId), state.branding.find(entry => entry.id === 'primary')?.logo ?? '');
     });
     return json(result);
+  }
+  const publicLogo = path.match(logoPath);
+  if (method === 'GET' && publicLogo) {
+    const data = await env.BUCKET.get(publicLogo[1]);
+    if (!data) return json({ error: 'Logomarca não encontrada.' }, 404);
+    return respond(data.body, data.httpMetadata?.contentType ?? 'image/png');
   }
   if (!authorized(request, env)) {
     if (method === 'GET' && path === '/' && !request.headers.get('oai-authenticated-user-id')) {
@@ -296,10 +315,11 @@ async function route(request, env) {
   if (method === 'POST' && path === '/api/actions') {
     const body = await readBody(request);
     if (!Number.isSafeInteger(body.version) || typeof body.command !== 'string') throw new HttpError(400, 'Solicitação inválida.');
-    if (user.role === 'technician' && ['payment','invoice','clear-demo'].includes(body.command)) throw new HttpError(403, 'Esta ação está disponível apenas para o administrador.');
+    if (user.role === 'technician' && ['payment','invoice','clear-demo','branding'].includes(body.command)) throw new HttpError(403, 'Esta ação está disponível apenas para o administrador.');
     return json(await transition(env, body.version, async state => {
       const result = mutate(state, body.command, body);
       if (body.command === 'order') await movePhotosToBucket(env, findOrder(state, result));
+      if (body.command === 'branding') await moveBrandingLogoToBucket(env, state);
       return result;
     }));
   }

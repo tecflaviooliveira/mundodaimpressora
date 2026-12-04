@@ -17,12 +17,14 @@ No primeiro acesso, crie o usuário administrador e a senha. Depois, o administr
 
 ## Hospedagem online
 
-O projeto continua no GitHub e a Netlify usa `netlify.toml` para publicar `public/`, servir as rotas da aplicação e executar a Function `netlify/functions/api.mjs`. A cada push para a branch de produção conectada, a Netlify instala as dependências, valida a Function e publica o site.
-
-O backend online usa Netlify Database (Postgres), criado pelo pacote `@netlify/database`. O deploy aplica as migrações de `netlify/database/migrations/`. A conta Netlify precisa estar em um plano com créditos para habilitar o banco; no plano Free, o site estático pode abrir, mas os dados e o login não funcionarão sem um banco persistente. O SQLite em `data/bancada.sqlite` continua sendo apenas local e não é enviado ao GitHub.
-
-Os dados online ficam separados dos dados locais. Para levar cadastros já existentes do SQLite para a produção, faça uma migração de dados aprovada antes de começar a usar a base online.
+O site roda como uma aplicação Node.js usando `server.mjs`; o comando de inicialização é `npm start`. Os dados ficam em `data/bancada.sqlite`. Na hospedagem, mantenha esse diretório persistente entre atualizações e configure as variáveis de ambiente pelo painel do servidor. Cada instalação possui seu próprio banco; para transferir cadastros entre instalações, faça uma migração de dados.
 
 O link individual da OS mostra o status e a versão vigente do orçamento. Para oferecer acompanhamento a clientes externos, configure uma origem HTTPS exclusiva para as rotas de acompanhamento e assets e defina `BANCADA_PUBLIC_URL` com essa origem. O servidor Node oferece um listener de acompanhamento separado por meio de `BANCADA_TRACKING_PORT` e `BANCADA_TRACKING_HOST`. O listener administrativo usa apenas o loopback.
 
 O financeiro registra cobranças, pagamentos, recibos e comissões sobre a mão de obra. Boleto bancário, NF-e e NFS-e exigem integrações específicas.
+
+## Gmail e WhatsApp Business
+
+As integrações oficiais usam credenciais exclusivamente no servidor. Configure `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI` e `BANCADA_TOKEN_ENCRYPTION_KEY` na hospedagem. O URI de retorno precisa ser exatamente `https://SEU-DOMINIO/api/integrations/google/callback`. No Google Cloud, habilite a Gmail API e permita somente o escopo de envio `https://www.googleapis.com/auth/gmail.send`.
+
+Para WhatsApp Business Cloud API, o administrador cadastra o token de acesso e o ID do telefone em **Gestão → Conectar contas**. O token é verificado pela Meta e guardado criptografado com `BANCADA_TOKEN_ENCRYPTION_KEY`; essa chave precisa ser Base64 de 32 bytes. Use um token de usuário do sistema da Meta com as permissões `whatsapp_business_messaging` e `whatsapp_business_management`. `WHATSAPP_ACCESS_TOKEN` e `WHATSAPP_PHONE_NUMBER_ID` também podem ser definidos na hospedagem para instalações que preferem esse método. Opcionalmente, defina `WHATSAPP_GRAPH_API_VERSION` (padrão `v27.0`). Não publique nem envie tokens pelo chat.

@@ -7,7 +7,8 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
 import bwipjs from 'bwip-js';
-import { advanceTimedStages, decide, emptyData, Invalid, itemTypes, localDate, mutate, paymentMethods, priorities, sampleData, stages, technologies, total } from './model.mjs';
+import { decryptSecret, encryptSecret, exchangeGoogleCode, googleAuthorizationUrl, googleConfiguration, refreshGoogleToken, sendGmail, sendWhatsAppDocument, tokenEncryptionConfigured, verifyWhatsApp, whatsappConfiguration } from './integrations.mjs';
+import { migrateOrderStages, decide, emptyData, Invalid, itemTypes, localDate, mutate, paymentMethods, priorities, sampleData, stages, technologies, total } from './model.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const port = Number(process.env.PORT || 4317);
@@ -30,6 +31,12 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS app_sessions (
     token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS provider_connections (
+    provider TEXT PRIMARY KEY, credential TEXT NOT NULL, account_email TEXT NOT NULL DEFAULT '', connected_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS oauth_attempts (
+    state_hash TEXT PRIMARY KEY, provider TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL
   );
 `);
 const load = db.prepare('SELECT version, data FROM workspace WHERE id = 1');
@@ -61,10 +68,10 @@ function transition(expectedVersion, update) {
   }
 }
 
-function refreshTimedStages() {
+function migrateOrderStagesIfNeeded() {
   const { state } = readState();
-  if (state.orders.some(order => order.stageVersion !== 2 || !order.createdAt || order.stage === 0 && Date.now() - Date.parse(order.createdAt) >= 60 * 60 * 1000)) {
-    transition(null, advanceTimedStages);
+  if (state.orders.some(order => order.stageVersion !== 2 || !order.createdAt)) {
+    transition(null, migrateOrderStages);
   }
 }
 
@@ -131,7 +138,7 @@ function publicView(state, token) {
     labor: order.labor, items: order.budget.map(({ name, quantity, price }) => ({ name, quantity, price })),
     total: total(order), approval: order.approval, available: !order.approval && !order.finalizedAt, revision: order.quoteToken
   } : null;
-  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due, quote, quoteSentAt: order.quoteSentAt };
+  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due, quote, quoteSentAt: order.quoteSentAt, logo: state.branding?.find(item => item.id === 'primary')?.logo ?? '' };
 }
 
 async function requestJson(req) {
@@ -156,6 +163,111 @@ async function requestJson(req) {
 
 const links = (req) => publicOrigin || `http://${req.headers.host || `localhost:${port}`}`;
 const metadata = req => ({ stages, technologies, priorities, itemTypes, paymentMethods, today: localDate(), publicOrigin: links(req) });
+
+function integrationStatus(user) {
+  const gmail = googleConfiguration();
+  const connection = db.prepare('SELECT account_email, connected_at FROM provider_connections WHERE provider = ?').get('gmail');
+  const savedWhatsApp = db.prepare('SELECT account_email, connected_at FROM provider_connections WHERE provider = ?').get('whatsapp');
+  const whatsappEnv = whatsappConfiguration();
+  return {
+    gmail: { configured: gmail.configured, missing: gmail.missing, connected: Boolean(connection), email: user.role === 'admin' ? connection?.account_email ?? '' : '', connectedAt: connection?.connected_at ?? '' },
+    whatsapp: {
+      configured: Boolean(savedWhatsApp || whatsappEnv.configured),
+      connected: Boolean(savedWhatsApp || whatsappEnv.configured),
+      missing: savedWhatsApp || whatsappEnv.configured ? [] : whatsappEnv.missing,
+      source: savedWhatsApp ? 'app' : whatsappEnv.configured ? 'server' : '',
+      canStore: tokenEncryptionConfigured(),
+      label: user.role === 'admin' ? savedWhatsApp?.account_email ?? '' : '',
+      connectedAt: savedWhatsApp?.connected_at ?? ''
+    }
+  };
+}
+
+function whatsappCredentials() {
+  const saved = db.prepare('SELECT credential FROM provider_connections WHERE provider=?').get('whatsapp');
+  if (saved) {
+    const credentials = JSON.parse(decryptSecret(saved.credential));
+    return { token: credentials.token, phoneNumberId: credentials.phoneNumberId, source: 'app' };
+  }
+  return {
+    token: process.env.WHATSAPP_ACCESS_TOKEN || '',
+    phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '',
+    source: 'server'
+  };
+}
+
+function integrationReturn(req, result) {
+  const destination = new URL('/', links(req));
+  destination.searchParams.set('integration', result);
+  destination.hash = 'connections';
+  return destination.toString();
+}
+
+async function googleCallback(req, res) {
+  const requestUrl = new URL(req.url, 'http://localhost');
+  const state = requestUrl.searchParams.get('state') || '';
+  const attempt = state ? db.prepare('SELECT user_id, expires_at FROM oauth_attempts WHERE state_hash=? AND provider=?').get(hashToken(state), 'gmail') : null;
+  if (!attempt || attempt.expires_at < Date.now()) {
+    if (state) db.prepare('DELETE FROM oauth_attempts WHERE state_hash=?').run(hashToken(state));
+    return res.writeHead(303, { ...headers, Location: integrationReturn(req, 'gmail-error') }).end();
+  }
+  db.prepare('DELETE FROM oauth_attempts WHERE state_hash=?').run(hashToken(state));
+  const owner = db.prepare("SELECT 1 FROM app_users WHERE id=? AND role='admin' AND active=1").get(attempt.user_id);
+  if (!owner) return res.writeHead(303, { ...headers, Location: integrationReturn(req, 'gmail-error') }).end();
+  if (requestUrl.searchParams.has('error') || !requestUrl.searchParams.get('code')) {
+    return res.writeHead(303, { ...headers, Location: integrationReturn(req, 'gmail-cancelled') }).end();
+  }
+  try {
+    const config = googleConfiguration();
+    if (!config.configured) throw new Error('Configuração OAuth incompleta.');
+    const tokens = await exchangeGoogleCode({
+      code: requestUrl.searchParams.get('code'),
+      clientId: process.env.GOOGLE_OAUTH_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET,
+      redirectUri: process.env.GOOGLE_OAUTH_REDIRECT_URI
+    });
+    const old = db.prepare('SELECT credential FROM provider_connections WHERE provider=?').get('gmail');
+    const refreshToken = tokens.refresh_token || (old ? decryptSecret(old.credential) : '');
+    if (!refreshToken) throw new Error('O Google não enviou um token de atualização. Reautorize o Gmail com consentimento offline.');
+    db.prepare(`INSERT INTO provider_connections (provider, credential, account_email, connected_at) VALUES ('gmail', ?, ?, ?)
+      ON CONFLICT(provider) DO UPDATE SET credential=excluded.credential, account_email=excluded.account_email, connected_at=excluded.connected_at`)
+      .run(encryptSecret(refreshToken), '', new Date().toISOString());
+    return res.writeHead(303, { ...headers, Location: integrationReturn(req, 'gmail-connected') }).end();
+  } catch (error) {
+    console.error('Falha ao conectar Gmail:', error.message);
+    return res.writeHead(303, { ...headers, Location: integrationReturn(req, 'gmail-error') }).end();
+  }
+}
+
+function requireAdmin(user) {
+  if (user.role !== 'admin') throw new HttpError(403, 'Apenas o administrador pode configurar as integrações.');
+}
+
+async function gmailSend(req) {
+  const body = await requestJson(req);
+  const row = db.prepare('SELECT credential FROM provider_connections WHERE provider=?').get('gmail');
+  if (!row) throw new HttpError(409, 'Conecte o Gmail antes de enviar.');
+  const refresh = decryptSecret(row.credential);
+  const tokens = await refreshGoogleToken({
+    refreshToken: refresh,
+    clientId: process.env.GOOGLE_OAUTH_CLIENT_ID,
+    clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET
+  });
+  const sent = await sendGmail({ ...body, accessToken: tokens.access_token });
+  return { sent: true, id: sent.id };
+}
+
+async function whatsappSend(req) {
+  const body = await requestJson(req);
+  const credentials = whatsappCredentials();
+  if (!credentials.token || !credentials.phoneNumberId) throw new HttpError(503, 'Cadastre o acesso da WhatsApp Business Cloud API antes de enviar.');
+  const sent = await sendWhatsAppDocument({
+    ...body,
+    token: credentials.token,
+    phoneNumberId: credentials.phoneNumberId
+  });
+  return { sent: true, id: sent.messages?.[0]?.id ?? '' };
+}
 
 async function staticFile(path, res) {
   const data = await readFile(resolve(root, path));
@@ -215,7 +327,7 @@ async function serve(req, res, restrict) {
     }
     throw new HttpError(404, 'Página não encontrada.');
   }
-  if (method === 'GET' && (path === '/api/state' || trackingApi.test(path))) refreshTimedStages();
+  if (method === 'GET' && (path === '/api/state' || trackingApi.test(path))) migrateOrderStagesIfNeeded();
   if (method === 'GET' && assets.has(path)) return staticFile(assets.get(path), res);
   if (method === 'GET' && (publicPage.test(path) || !restrict && (path === '/' || printPage.test(path)))) {
     return staticFile('public/index.html', res);
@@ -231,9 +343,70 @@ async function serve(req, res, restrict) {
     });
     return json(res, publicView(state, tracking[1]));
   }
+  if (!restrict && method === 'GET' && path === '/api/integrations/google/callback') return googleCallback(req, res);
   const user = sessionUser(req);
   if (!restrict && (path === '/' || printPage.test(path)) && !user) return staticFile('public/index.html', res);
   if (!restrict && path.startsWith('/api/') && !user) throw new HttpError(401, 'Faça login para continuar.');
+  if (!restrict && method === 'GET' && path === '/api/integrations/status') return json(res, integrationStatus(user));
+  if (!restrict && method === 'GET' && path === '/api/integrations/google/start') {
+    requireAdmin(user);
+    const config = googleConfiguration();
+    if (!config.configured) throw new HttpError(503, `Configuração do Google incompleta: ${config.missing.join(', ')}.`);
+    const state = randomBytes(32).toString('base64url');
+    db.prepare('DELETE FROM oauth_attempts WHERE expires_at < ? OR user_id = ?').run(Date.now(), user.id);
+    db.prepare('INSERT INTO oauth_attempts (state_hash,provider,user_id,expires_at) VALUES (?,?,?,?)').run(hashToken(state), 'gmail', user.id, Date.now() + 10 * 60_000);
+    const redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI;
+    return res.writeHead(302, { ...headers, Location: googleAuthorizationUrl({ clientId: process.env.GOOGLE_OAUTH_CLIENT_ID, redirectUri, state }) }).end();
+  }
+  if (!restrict && method === 'POST' && path === '/api/integrations/google/disconnect') {
+    requireAdmin(user);
+    db.prepare("DELETE FROM provider_connections WHERE provider='gmail'").run();
+    return json(res, { ok: true });
+  }
+  if (!restrict && method === 'POST' && path === '/api/integrations/whatsapp/verify') {
+    requireAdmin(user);
+    const credentials = whatsappCredentials();
+    if (!credentials.token || !credentials.phoneNumberId) throw new HttpError(503, 'Cadastre o token da Meta e o ID do telefone antes de verificar.');
+    try {
+      const account = await verifyWhatsApp({ token: credentials.token, phoneNumberId: credentials.phoneNumberId });
+      return json(res, { ok: true, ...account });
+    } catch (error) { throw new HttpError(502, error.message); }
+  }
+  if (!restrict && method === 'POST' && path === '/api/integrations/whatsapp/connect') {
+    requireAdmin(user);
+    if (!tokenEncryptionConfigured()) throw new HttpError(503, 'Configure BANCADA_TOKEN_ENCRYPTION_KEY no servidor para armazenar o token com criptografia.');
+    const body = await requestJson(req);
+    const current = whatsappCredentials();
+    const token = String(body.token || current.token || '').trim();
+    const phoneNumberId = String(body.phoneNumberId || current.phoneNumberId || '').trim();
+    if (!token) throw new HttpError(400, 'Informe o token de acesso da Meta.');
+    if (!phoneNumberId) throw new HttpError(400, 'Informe o ID do telefone da WhatsApp Cloud API.');
+    if (token.length > 10_000) throw new HttpError(400, 'O token informado excede o limite permitido.');
+    try {
+      const account = await verifyWhatsApp({ token, phoneNumberId });
+      const label = [account.businessName, account.phoneNumber].filter(Boolean).join(' · ');
+      db.prepare(`INSERT INTO provider_connections (provider, credential, account_email, connected_at) VALUES ('whatsapp', ?, ?, ?)
+        ON CONFLICT(provider) DO UPDATE SET credential=excluded.credential, account_email=excluded.account_email, connected_at=excluded.connected_at`)
+        .run(encryptSecret(JSON.stringify({ token, phoneNumberId })), label, new Date().toISOString());
+      return json(res, { ok: true, connected: true, ...account });
+    } catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(502, error.message); }
+  }
+  if (!restrict && method === 'POST' && path === '/api/integrations/whatsapp/disconnect') {
+    requireAdmin(user);
+    db.prepare("DELETE FROM provider_connections WHERE provider='whatsapp'").run();
+    return json(res, { ok: true });
+  }
+  if (!restrict && method === 'POST' && path === '/api/integrations/gmail/send') {
+    if (!googleConfiguration().configured) throw new HttpError(503, 'Configure o Gmail OAuth no servidor antes de enviar.');
+    try { return json(res, await gmailSend(req)); }
+    catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(502, error.message); }
+  }
+  if (!restrict && method === 'POST' && path === '/api/integrations/whatsapp/send') {
+    const credentials = whatsappCredentials();
+    if (!credentials.token || !credentials.phoneNumberId) throw new HttpError(503, 'Cadastre o acesso da WhatsApp Business Cloud API antes de enviar.');
+    try { return json(res, await whatsappSend(req)); }
+    catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(502, error.message); }
+  }
   if (!restrict && method === 'GET' && path === '/api/state') {
     const snapshot = readState();
     if (user.role === 'technician') snapshot.state.charges = [];
@@ -242,7 +415,7 @@ async function serve(req, res, restrict) {
   if (!restrict && method === 'POST' && path === '/api/actions') {
     const body = await requestJson(req);
     if (!Number.isSafeInteger(body.version) || typeof body.command !== 'string') throw new HttpError(400, 'Solicitação inválida.');
-    if (user.role === 'technician' && ['payment','invoice','clear-demo'].includes(body.command)) throw new HttpError(403, 'Esta ação está disponível apenas para o administrador.');
+    if (user.role === 'technician' && ['payment','invoice','clear-demo','branding'].includes(body.command)) throw new HttpError(403, 'Esta ação está disponível apenas para o administrador.');
     return json(res, transition(body.version, state => mutate(state, body.command, body)));
   }
   const media = path.match(/^\/api\/media\/(qr|barcode)\/([\w-]+)$/);

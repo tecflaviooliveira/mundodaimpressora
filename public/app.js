@@ -20,7 +20,9 @@ const addCalendarDays = (value, days) => {
 };
 const warrantyDate = record => record.finalizedAt ? addCalendarDays(localDay(record.finalizedAt), 90) : '';
 const icon = name => `<i class="ph ph-${name}" aria-hidden="true"></i>`;
-const brand = `<div class="brand"><span class="brand-icon">${icon('printer')}</span><div><span class="brand-name">Mundo da Impressora</span><span class="brand-desc">Assistência técnica</span></div></div>`;
+function brandMarkup(logo = state?.branding?.find(item => item.id === 'primary')?.logo ?? '') {
+  return `<div class="brand"><span class="brand-icon ${logo ? 'has-logo' : ''}">${logo ? `<img class="brand-logo" src="${safe(logo)}" alt="Logomarca">` : icon('printer')}</span><div><span class="brand-name">Mundo da Impressora</span><span class="brand-desc">Assistência técnica</span></div></div>`;
+}
 
 const navigation = [
   { label: 'Operação', pages: [
@@ -29,7 +31,7 @@ const navigation = [
   ] },
   { label: 'Gestão', pages: [
     ['agenda', 'Agenda técnica', 'calendar-blank'], ['contracts', 'Contratos e garantia', 'shield-check'],
-    ['finance', 'Financeiro', 'wallet'], ['reports', 'Relatórios', 'chart-bar'],
+    ['finance', 'Financeiro', 'wallet'], ['reports', 'Relatórios', 'chart-bar'], ['branding', 'Logomarca', 'image'],
     ['connections', 'Conectar contas', 'link-simple'], ['users', 'Usuários', 'user-gear']
   ] }
 ];
@@ -40,6 +42,7 @@ let version;
 let meta;
 let sessionUser;
 let managedUsers = [];
+let integrations = { gmail: { configured: false, connected: false, missing: [] }, whatsapp: { configured: false, missing: [] } };
 let page = 'overview';
 let mobile = false;
 let photos = [];
@@ -67,8 +70,8 @@ function button(label, action, { glyph = '', css = '', id = '', extra = '', type
   return `<button type="${type}" class="button ${css}" data-action="${action}" data-id="${safe(id)}" ${extra}>${glyph ? icon(glyph) : ''}${safe(label)}</button>`;
 }
 
-function iconButton(label, action, glyph, id = '') {
-  return `<button type="button" class="icon-button" title="${safe(label)}" aria-label="${safe(label)}" data-action="${action}" data-id="${safe(id)}">${icon(glyph)}</button>`;
+function iconButton(label, action, glyph, id = '', extra = '') {
+  return `<button type="button" class="icon-button" title="${safe(label)}" aria-label="${safe(label)}" data-action="${action}" data-id="${safe(id)}" ${extra}>${icon(glyph)}</button>`;
 }
 
 const empty = (title, message = '', glyph = 'tray') => `<div class="empty">${icon(glyph)}<strong>${safe(title)}</strong>${message ? `<span>${safe(message)}</span>` : ''}</div>`;
@@ -79,9 +82,9 @@ function renderShell() {
   const alerts = state.stock.filter(hasLowStock).length;
   app.innerHTML = `<div class="shell">
     <button type="button" class="mobile-shade ${mobile ? 'open' : ''}" data-action="menu" aria-label="Fechar menu"></button>
-    <aside class="sidebar ${mobile ? 'mobile-open' : ''}" aria-label="Menu principal">${brand}
+    <aside class="sidebar ${mobile ? 'mobile-open' : ''}" aria-label="Menu principal">${brandMarkup()}
       <nav class="navigation">${navigation.map(group => {
-        const pages = group.pages.filter(([id]) => sessionUser?.role === 'admin' || !['finance', 'reports', 'users'].includes(id));
+        const pages = group.pages.filter(([id]) => sessionUser?.role === 'admin' || !['finance', 'reports', 'users', 'branding'].includes(id));
         return pages.length ? `<div class="nav-group"><span class="nav-label">${group.label}</span>${pages.map(([id, label, glyph]) =>
           `<button class="nav-link" type="button" data-action="navigate" data-id="${id}" ${page === id ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</div>` : '';
       }).join('')}
@@ -140,8 +143,8 @@ function distribution(active) {
   });
   return `<section class="panel">
     ${panelHead('Fila de atendimento', 'Distribuição das ordens em aberto')}
-    <div class="donut-flex"><div class="donut" style="--segments:${active ? segments.join(',') : '#edeef6 0% 100%'}" aria-hidden="true"><div class="donut-label"><strong>${active}</strong><span>OS em aberto</span></div></div></div>
-    <ul class="legend">${counts.map(({ label, count }, i) => `<li><span class="legend-dot" style="color:${palette[i]}"></span><span>${safe(label)}</span><strong>${count}</strong></li>`).join('')}</ul>
+    <div class="distribution-layout"><div class="donut-flex"><div class="donut" style="--segments:${active ? segments.join(',') : '#edeef6 0% 100%'}" aria-hidden="true"><div class="donut-label"><strong>${active}</strong><span>OS em aberto</span></div></div></div>
+      <ul class="legend">${counts.map(({ label, count }, i) => `<li><span class="legend-dot" style="color:${palette[i]}"></span><span>${safe(label)}</span><strong>${count}</strong></li>`).join('')}</ul></div>
   </section>`;
 }
 
@@ -164,8 +167,9 @@ function dashboard(active) {
         ${orderToolbar('overview')}
         <div id="order-display">${orderDisplay('overview')}</div>
       </section>
-      <aside class="dashboard-side" aria-label="Resumo operacional">${distribution(active)}${stockSummary()}</aside>
-    </div>`;
+      <aside class="dashboard-side" aria-label="Alertas da operação">${stockSummary()}</aside>
+    </div>
+    ${distribution(active)}`;
 }
 
 function orderToolbar(key) {
@@ -215,7 +219,7 @@ function orderDisplay(key) {
       return `<tr data-action="open-order" data-id="${safe(item.id)}">
         <td><span class="row-id">#${item.number}</span></td><td><span class="row-name">${safe(machine.brand)} ${safe(machine.model)}</span><span class="row-secondary">${safe(machine.technology)}</span></td><td class="secondary-column">${safe(person.name)}</td>
         <td><div class="order-stage-cell">${stageChip(item.stage)}${item.stage === 3 ? button('Fechar', 'close-service', { id: item.id, glyph: 'check', css: 'small' }) : ''}</div></td><td class="${late ? 'danger-text' : 'muted'}">${date(item.due)}</td>
-        <td class="record-actions">${iconButton(`Abrir OS ${item.number}`, 'open-order', 'dots-three', item.id)}</td>
+        <td class="record-actions">${recordMenu(`Opções da OS ${item.number}`, item.id, button('Excluir ordem', 'delete-order-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' }))}</td>
       </tr>`;
     }).join('')}</tbody></table></div>
     <div class="list-footer"><span>Exibindo ${visible.length} de ${records.length} ${records.length === 1 ? 'ordem' : 'ordens'}</span>${key === 'overview' ? textButton('Todas as ordens', 'navigate', 'orders') : ''}</div>`;
@@ -272,7 +276,7 @@ async function refresh(force = false) {
 
 function go(target) {
   if (!pageInfo.has(target)) return;
-  if (sessionUser?.role !== 'admin' && ['finance', 'reports', 'users'].includes(target)) target = 'overview';
+  if (sessionUser?.role !== 'admin' && ['finance', 'reports', 'users', 'branding'].includes(target)) target = 'overview';
   mobile = false;
   if (dialog.open) dialog.close();
   if (page !== target) window.scrollTo(0, 0);
@@ -280,6 +284,7 @@ function go(target) {
   history.replaceState(null, '', target === 'overview' ? '/' : `/#${target}`);
   if (target === 'users') api('/api/auth/users').then(result => { managedUsers = result.users; renderShell(); }).catch(error => toast(error.message, 'error'));
   renderShell();
+  if (target === 'connections') refreshIntegrations().then(() => { if (page === 'connections') renderShell(); });
 }
 
 function localDay(value) {
@@ -298,6 +303,7 @@ const table = (headers, rows, title = 'Nenhum registro encontrado') => rows.leng
 const recordName = (name, sub = '') => `<strong class="row-name">${safe(name)}</strong>${sub ? `<small class="row-secondary">${safe(sub)}</small>` : ''}`;
 const recordActions = (...children) => `<div class="record-actions">${children.join('')}</div>`;
 const editIcon = (kind, id) => iconButton('Editar cadastro', `edit-${kind}`, 'pencil-simple', id);
+const recordMenu = (label, id, options) => `<div class="record-menu-wrap">${iconButton(label, 'record-menu', 'dots-three', id, 'aria-haspopup="menu" aria-expanded="false"')}<div class="record-menu-popover" role="menu" hidden>${options}</div></div>`;
 const alphabetic = (a, b) => a.name.localeCompare(b.name, 'pt-BR');
 
 const directorySpecs = {
@@ -326,7 +332,7 @@ function directoryTable(key) {
     state.clients.filter(item => matches(q, [item.name, item.document, item.email, item.phone, item.city])).sort(alphabetic).map(item => [
       recordName(item.name, item.type), safe(item.document || '—'), recordName(item.phone || item.email || '—', item.phone && item.email),
       safe([item.city, item.uf].filter(Boolean).join(' / ') || '—'), state.equipment.filter(machine => machine.clientId === item.id).length,
-      recordActions(editIcon('client', item.id))
+      recordActions(editIcon('client', item.id), recordMenu(`Opções do cliente ${item.name}`, item.id, button('Excluir cliente', 'delete-client-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })))
     ]), 'Nenhum cliente encontrado');
   if (key === 'equipment') return table(['Equipamento', 'Nº de série', 'Cliente', 'Patrimônio', ''],
     state.equipment.filter(item => matches(q, [model(item), item.serial, item.asset, client(item.clientId).name])).map(item => [
@@ -435,6 +441,7 @@ function renderPage(active) {
   if (page === 'orders') return orderPage();
   if (page === 'finance') return financePage();
   if (page === 'reports') return reportPage();
+  if (page === 'branding') return brandingPage();
   if (page === 'connections') return connectionsPage();
   if (page === 'users') return usersPage();
   return directoryPage(page);
@@ -453,7 +460,7 @@ function usersPage() {
 
 function renderAuth(initialized) {
   const setup = !initialized;
-  app.innerHTML = `<main class="public-shell"><section class="panel public-card auth-card">${brand}
+  app.innerHTML = `<main class="public-shell"><section class="panel public-card auth-card">${brandMarkup()}
     <h1>${setup ? 'Criar administrador' : 'Acessar o sistema'}</h1>
     <p>${setup ? 'Defina o primeiro usuário administrador. Ele poderá criar as contas dos técnicos.' : 'Entre com seu usuário e senha para continuar.'}</p>
     <form data-auth="${setup ? 'setup' : 'login'}" class="auth-form">
@@ -463,43 +470,108 @@ function renderAuth(initialized) {
     </form></section></main>`;
 }
 
+function brandingPage() {
+  const logo = state.branding?.find(item => item.id === 'primary')?.logo ?? '';
+  return `${heading('Logomarca', 'Adicione a identidade visual da assistência nos documentos e no acompanhamento da OS.')}
+    <section class="panel logo-settings">
+      <div class="logo-preview" id="brand-logo-preview">${logo ? `<img src="${safe(logo)}" alt="Prévia da logomarca">` : `<div>${icon('image')}<span>Nenhuma logomarca selecionada</span></div>`}</div>
+      <form data-form="branding" class="logo-settings-form">
+        <h2>Logomarca da assistência</h2>
+        <p>Escolha um arquivo PNG ou JPG de até 1 MB. A imagem aparecerá no menu, no acompanhamento e nos documentos.</p>
+        <label class="field">Selecionar imagem<input type="file" name="logo" data-brand-logo accept="image/png,image/jpeg" required><small>Use uma imagem horizontal ou quadrada, com fundo transparente se desejar.</small></label>
+        <output class="form-error" role="alert"></output>
+        <div class="logo-settings-actions"><button class="button primary" type="submit" data-brand-submit disabled>${icon('check')}Salvar logomarca</button>${logo ? button('Remover logomarca', 'remove-logo', { css: 'plain', glyph: 'trash' }) : ''}</div>
+      </form>
+    </section>`;
+}
+
 function connectionsPage() {
+  const gmail = integrations.gmail ?? {};
+  const whatsapp = integrations.whatsapp ?? {};
+  const gmailStatus = gmail.connected ? `Conectado${gmail.email ? ` · ${gmail.email}` : ''}` : gmail.configured ? 'Pronto para conectar' : 'Configuração necessária';
+  const whatsappStatus = whatsapp.connected ? `Conectado${whatsapp.label ? ` · ${whatsapp.label}` : ''}` : 'Configuração necessária';
+  const gmailAction = sessionUser?.role !== 'admin' ? chip('Gerenciado pelo administrador', 0) : gmail.connected
+    ? button('Desconectar Gmail', 'disconnect-gmail', { glyph: 'link-break', css: 'plain' })
+    : button('Conectar Gmail', 'connect-account', { id: 'gmail', glyph: 'link-simple', css: gmail.configured ? 'primary' : '' });
+  const whatsappAction = sessionUser?.role !== 'admin' ? chip('Gerenciado pelo administrador', 0)
+    : `${button(whatsapp.configured ? 'Verificar conexão' : 'Adicionar WhatsApp Business', 'connect-account', { id: 'whatsapp', glyph: whatsapp.configured ? 'arrows-clockwise' : 'link-simple', css: 'primary' })}${button(whatsapp.configured ? 'Atualizar acesso' : 'Configurar', 'configure-whatsapp', { glyph: 'gear-six' })}${whatsapp.source === 'app' ? button('Desconectar', 'disconnect-whatsapp', { glyph: 'link-break', css: 'plain' }) : ''}`;
   return `${heading('Conectar contas', 'Conecte os canais usados para falar com seus clientes.')}
     <div class="connection-grid">
       <section class="panel connection-card">
         <div class="connection-icon email">${icon('envelope-simple')}</div>
-        <div class="connection-copy"><div class="connection-title"><h2>E-mail</h2>${chip('Não conectado', 0)}</div>
+        <div class="connection-copy"><div class="connection-title"><h2>Gmail</h2>${chip(gmailStatus, gmail.connected ? 5 : gmail.configured ? 4 : 0)}</div>
           <p>Envie orçamentos e ordens de serviço para o e-mail cadastrado do cliente.</p></div>
-        <div class="connection-actions">${button('Conectar Gmail', 'connect-account', { id: 'gmail', glyph: 'link-simple' })}${button('Conectar Outlook', 'connect-account', { id: 'outlook', glyph: 'link-simple' })}</div>
+        <div class="connection-actions">${gmailAction}</div>
       </section>
       <section class="panel connection-card">
         <div class="connection-icon whatsapp">${icon('whatsapp-logo')}</div>
-        <div class="connection-copy"><div class="connection-title"><h2>WhatsApp</h2>${chip('Não conectado', 0)}</div>
+        <div class="connection-copy"><div class="connection-title"><h2>WhatsApp Business</h2>${chip(whatsappStatus, whatsapp.configured ? 5 : 0)}</div>
           <p>Envie o PDF e o link de aprovação para o WhatsApp cadastrado do cliente.</p></div>
-        <div class="connection-actions">${button('Conectar WhatsApp Business', 'connect-account', { id: 'whatsapp', glyph: 'link-simple', css: 'primary' })}</div>
+        <div class="connection-actions">${whatsappAction}</div>
       </section>
     </div>
-    <section class="connection-security">${icon('shield-check')}<p><strong>Conexão segura</strong><br>Quando a integração for configurada, a autorização será feita pelo provedor. O sistema não pedirá a senha da sua conta.</p></section>`;
+    <section class="connection-security">${icon('shield-check')}<p><strong>Conexão segura</strong><br>O Gmail usa autorização OAuth do Google. O WhatsApp usa a Cloud API; o token fica somente no servidor.</p></section>`;
 }
 
 function connectAccount(provider) {
+  if (provider === 'gmail') {
+    const gmail = integrations.gmail ?? {};
+    if (sessionUser?.role !== 'admin') return toast('Somente o administrador pode conectar contas.', 'error');
+    if (gmail.connected) return toast('O Gmail já está conectado.');
+    if (gmail.configured) return location.assign('/api/integrations/google/start');
+    const missing = gmail.missing?.length ? gmail.missing.join(', ') : 'GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI e BANCADA_TOKEN_ENCRYPTION_KEY';
+    return openDialog('Configurar Gmail OAuth', 'O servidor ainda não está pronto para iniciar a conexão.', `<div class="detail-list"><p>Adicione estas variáveis secretas na hospedagem: <strong>${safe(missing)}</strong>.</p><p>O retorno OAuth esperado é <strong>${safe(`${location.origin}/api/integrations/google/callback`)}</strong>. Depois, este botão abrirá a autorização oficial do Google.</p></div>`, button('Entendi', 'close', { css: 'primary' }), { width: 'narrow' });
+  }
+  if (provider === 'whatsapp') {
+    if (sessionUser?.role !== 'admin') return toast('Somente o administrador pode configurar contas.', 'error');
+    const whatsapp = integrations.whatsapp ?? {};
+    if (whatsapp.configured) return verifyWhatsAppConnection();
+    return configureWhatsApp();
+  }
   const configs = {
-    gmail: ['Conectar Gmail', 'A conexão do Gmail ainda precisa ser configurada para este sistema. Ela exige autorização segura do Google e configuração do serviço de envio no servidor.'],
     outlook: ['Conectar Outlook', 'A conexão do Outlook ainda precisa ser configurada para este sistema. Ela exige autorização segura da Microsoft e configuração do serviço de envio no servidor.'],
-    whatsapp: ['Conectar WhatsApp Business', 'O envio integrado exige uma conta WhatsApp Business da Meta e a configuração segura da API no servidor. O WhatsApp pessoal não pode ser conectado diretamente por esta tela.']
+    gmail: ['Conectar Gmail', 'A conexão do Gmail precisa ser configurada no servidor.'],
+    whatsapp: ['Conectar WhatsApp Business', 'A conexão da WhatsApp Business precisa ser configurada no servidor.']
   };
   const [title, details] = configs[provider] || configs.gmail;
   openDialog(title, 'Nenhuma conta foi conectada.', `<div class="detail-list"><p>${safe(details)}</p><p class="muted">Até a configuração ser concluída, o envio continua abrindo uma mensagem preparada para você anexar o PDF e confirmar o envio.</p></div>`, button('Entendi', 'close', { css: 'primary' }), { width: 'narrow' });
 }
 
+function configureWhatsApp() {
+  if (sessionUser?.role !== 'admin') return toast('Somente o administrador pode configurar contas.', 'error');
+  const connected = Boolean(integrations.whatsapp?.configured);
+  openDialog('WhatsApp Business Cloud API', connected ? 'Atualize as credenciais da conta conectada.' : 'Cadastre as credenciais oficiais da WhatsApp Business Cloud API.', `
+    <div class="detail-list"><p>Use um token de acesso da Meta com as permissões <strong>whatsapp_business_messaging</strong> e <strong>whatsapp_business_management</strong>, além do ID do telefone cadastrado na Cloud API.</p>
+      <p>O token é enviado somente ao servidor, verificado com a Meta e armazenado criptografado. Ele não será mostrado novamente.</p>
+      ${integrations.whatsapp?.canStore ? '' : '<p class="notice warning">A hospedagem precisa da chave segura <strong>BANCADA_TOKEN_ENCRYPTION_KEY</strong> antes de salvar o token.</p>'}</div>
+    <label class="field">Token de acesso<input name="token" type="password" autocomplete="new-password" ${connected ? 'placeholder="Deixe vazio para manter o token salvo"' : 'required'}></label>
+    <label class="field" style="margin-top:12px">ID do telefone da Cloud API<input name="phoneNumberId" inputmode="numeric" autocomplete="off" ${connected ? 'placeholder="Deixe vazio para manter o ID salvo"' : 'required'}></label>`,
+    `<button class="button plain" type="button" data-action="close">Cancelar</button><button class="button primary" type="submit">${icon('check')}Salvar e verificar</button>`,
+    { width: 'narrow', form: 'whatsapp-connect' });
+}
+
+async function refreshIntegrations() {
+  try { integrations = await api('/api/integrations/status'); }
+  catch { integrations = { gmail: { configured: false, connected: false, missing: [] }, whatsapp: { configured: false, missing: [] } }; }
+}
+
+async function verifyWhatsAppConnection() {
+  try {
+    const result = await api('/api/integrations/whatsapp/verify', {});
+    integrations.whatsapp.verified = true;
+    renderShell();
+    toast(`WhatsApp Business verificado${result.businessName ? `: ${result.businessName}` : ''}${result.phoneNumber ? ` · ${result.phoneNumber}` : ''}.`);
+  } catch (error) { toast(error.message, 'error'); }
+}
+
 function openDialog(title, subtitle, content, footer = '', options = {}) {
-  const { width = '', form = '', id = '', tabs = '', target = dialog } = options;
+  const { width = '', form = '', id = '', tabs = '', topAction = '', target = dialog } = options;
   target.dataset.version = version;
   target.className = width;
   const tag = form ? 'form' : 'div';
   target.innerHTML = `<${tag} class="dialog-shell" ${form ? `data-form="${form}" data-id="${safe(id)}"` : ''}>
     <header class="dialog-top"><div><h2 id="${target.id}-title">${safe(title)}</h2>${subtitle ? `<p>${safe(subtitle)}</p>` : ''}</div>${iconButton('Fechar', 'close', 'x')}</header>
-    ${tabs}<div class="dialog-body">${content}<output class="form-error" role="alert"></output></div>
+    ${topAction ? `<div class="dialog-order-actions">${topAction}</div>` : ''}${tabs}<div class="dialog-body">${content}<output class="form-error" role="alert"></output></div>
     ${footer ? `<footer class="dialog-foot">${footer}</footer>` : ''}</${tag}>`;
   if (!target.open) target.showModal();
 }
@@ -714,7 +786,8 @@ function showOrder(id, tab = 'details') {
   const tabs = `<div class="modal-tabs" aria-label="Informações da ordem">${[
     ['details', 'Atendimento'], ['budget', 'Orçamento'], ['documents', 'Documentos']
   ].map(([key, label]) => `<button type="button" aria-selected="${key === tab}" data-action="order-tab" data-id="${safe(id)}" data-tab="${key}">${label}</button>`).join('')}</div>`;
-  const options = { id, tabs, width: 'wide' };
+  const topAction = `<div class="order-stage-actions">${stageChip(item.stage)}${item.stage === 0 ? button('EQUIPAMENTO EM BANCADA', 'start-bench', { id, css: 'bench-button' }) : ''}</div>`;
+  const options = { id, tabs, topAction, width: 'wide' };
   let content;
   let footer = button('Fechar', 'close');
   if (tab === 'details') {
@@ -811,6 +884,40 @@ function budgetLinesTable(lines) {
   ])) : '';
 }
 
+async function embedBrandLogo(pdf) {
+  const value = state?.branding?.find(item => item.id === 'primary')?.logo;
+  if (!value) return null;
+  try {
+    let bytes;
+    let type;
+    if (value.startsWith('data:')) {
+      const match = value.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/i);
+      if (!match) return null;
+      type = match[1].toLowerCase();
+      bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0));
+    } else {
+      const response = await fetch(value);
+      if (!response.ok) return null;
+      type = response.headers.get('content-type')?.split(';')[0].toLowerCase();
+      bytes = new Uint8Array(await response.arrayBuffer());
+    }
+    if (type === 'image/png') return await pdf.embedPng(bytes);
+    if (type === 'image/jpeg') return await pdf.embedJpg(bytes);
+  } catch {}
+  return null;
+}
+
+function drawBrandLogo(page, image, pageSize, margin) {
+  const { width, height } = image.scale(1);
+  const scale = Math.min(104 / width, 42 / height, 1);
+  page.drawImage(image, {
+    x: pageSize[0] - margin - width * scale,
+    y: pageSize[1] - 52 - height * scale,
+    width: width * scale,
+    height: height * scale
+  });
+}
+
 async function createOrderPdf(item, kind = 'service') {
   const { PDFDocument, StandardFonts, rgb } = await import('/pdf-lib.js');
   const pdf = await PDFDocument.create();
@@ -849,6 +956,8 @@ async function createOrderPdf(item, kind = 'service') {
     line(title.toLocaleUpperCase('pt-BR'), { size: 10, font: bold, color: purple, gap: 18 });
   };
   addPage();
+  const logo = await embedBrandLogo(pdf);
+  if (logo) drawBrandLogo(page, logo, pageSize, margin);
   line('MUNDO DA IMPRESSORA', { size: 10, font: bold, color: purple, gap: 24 });
   line(`${kind === 'quote' ? 'ORCAMENTO' : 'ORDEM DE SERVICO'} ${orderNumber(item)}`, { size: 19, font: bold, gap: 27 });
   const person = client(item.clientId);
@@ -908,6 +1017,8 @@ async function createEntryPdf(item) {
     }
   };
   startPage();
+  const logo = await embedBrandLogo(pdf);
+  if (logo) drawBrandLogo(page, logo, pageSize, 48);
   line('MUNDO DA IMPRESSORA', bold, 11, purple);
   line(`COMPROVANTE DE ENTRADA ${orderNumber(item)}`, bold, 17);
   line(`Cliente: ${client(item.clientId).name}`, bold, 11);
@@ -936,29 +1047,41 @@ function downloadPdf(file) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
+function emailSendOption(person, message, item, kind, subject) {
+  if (!person.email) return missingClientContact(person, 'E-mail');
+  if (integrations.gmail?.connected) {
+    return button('Enviar pelo Gmail', 'send-integrated-document', { id: item.id, glyph: 'envelope-simple', extra: `data-provider="gmail" data-kind="${kind}"` });
+  }
+  const email = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+  return `<a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail · ${safe(person.email)}</a>`;
+}
+
 function serviceSendOptions(item) {
   const person = client(item.clientId);
   const message = `Olá, ${person.name}. Segue o PDF da ${orderNumber(item)}. O serviço está pronto para retirada e a garantia vai até ${date(warrantyDate(item))}.`;
-  const email = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(`Ordem de serviço ${orderNumber(item)}`)}&body=${encodeURIComponent(message)}`;
+  const subject = `Ordem de serviço ${orderNumber(item)}`;
   return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O PDF foi salvo no computador; anexe-o antes de enviar.</p><div class="send-channel-stack">
-    ${whatsappSendOption(person, message)}
-    ${person.email ? `<a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail · ${safe(person.email)}</a>` : missingClientContact(person, 'E-mail')}
+    ${whatsappSendOption(person, message, item, 'service')}
+    ${emailSendOption(person, message, item, 'service', subject)}
   </div>`;
 }
 
 function entryReceiptSendOptions(item) {
   const person = client(item.clientId);
   const message = `Olá, ${person.name}. Segue o comprovante de entrada da ${orderNumber(item)}. Acompanhe o atendimento por este link: ${publicLink(item)}`;
-  const email = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(`Comprovante de entrada ${orderNumber(item)}`)}&body=${encodeURIComponent(message)}`;
-  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O comprovante em PDF foi baixado; anexe-o antes de enviar. O link de acompanhamento já está no texto.</p><div class="send-channel-stack">
-    ${whatsappSendOption(person, message)}
-    ${person.email ? `<a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail · ${safe(person.email)}</a>` : missingClientContact(person, 'E-mail')}
+  const subject = `Comprovante de entrada ${orderNumber(item)}`;
+  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O comprovante em PDF foi baixado; se o envio oficial não estiver conectado, anexe-o manualmente. O link de acompanhamento já está no texto.</p><div class="send-channel-stack">
+    ${whatsappSendOption(person, message, item, 'entry')}
+    ${emailSendOption(person, message, item, 'entry', subject)}
   </div>`;
 }
 
-function whatsappSendOption(person, message) {
+function whatsappSendOption(person, message, item, kind) {
   const number = person.phone || '';
   if (!number.trim()) return missingClientContact(person, 'WhatsApp');
+  if (integrations.whatsapp?.configured) {
+    return button('Enviar PDF pelo WhatsApp Business', 'send-integrated-document', { id: item.id, glyph: 'whatsapp-logo', css: 'primary', extra: `data-provider="whatsapp" data-kind="${kind}"` });
+  }
   const digits = number.replace(/\D/g, '');
   const phone = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
   const url = `https://wa.me/${encodeURIComponent(phone)}?text=${encodeURIComponent(message)}`;
@@ -967,6 +1090,36 @@ function whatsappSendOption(person, message) {
 
 function missingClientContact(person, channel) {
   return `<div class="missing-contact">${notice(`${channel} não cadastrado para o cliente desta OS.`)}${button('Atualizar contato do cliente', 'edit-client', { id: person.id, glyph: 'pencil-simple' })}</div>`;
+}
+
+async function sendIntegratedDocument(provider, id, kind) {
+  if (submitting) return;
+  const item = order(id);
+  const person = client(item.clientId);
+  const message = kind === 'quote'
+    ? `Olá, ${person.name}. Segue o orçamento em PDF da ${orderNumber(item)} no valor de ${money(total(item))}. Acesse o link para aprovar ou recusar o serviço: ${publicLink(item)}`
+    : kind === 'entry'
+      ? `Olá, ${person.name}. Segue o comprovante de entrada da ${orderNumber(item)}. Acompanhe o atendimento por este link: ${publicLink(item)}`
+      : `Olá, ${person.name}. Segue o PDF da ${orderNumber(item)}. O serviço está pronto para retirada e a garantia vai até ${date(warrantyDate(item))}.`;
+  const subject = kind === 'quote' ? `Orçamento ${orderNumber(item)}` : kind === 'entry' ? `Comprovante de entrada ${orderNumber(item)}` : `Ordem de serviço ${orderNumber(item)}`;
+  submitting = true;
+  try {
+    const file = kind === 'entry' ? await createEntryPdf(item) : await createOrderPdf(item, kind === 'quote' ? 'quote' : 'service');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    const result = await api(`/api/integrations/${provider}/send`, {
+      to: provider === 'gmail' ? person.email : person.phone,
+      subject, text: message, pdfName: file.name, pdfBase64: btoa(binary)
+    });
+    if (dialog.open) dialog.close();
+    toast(provider === 'gmail' ? 'PDF enviado pelo Gmail.' : 'PDF enviado pelo WhatsApp Business.');
+    return result;
+  } catch (error) {
+    toast(error.message, 'error');
+  } finally {
+    submitting = false;
+  }
 }
 
 async function sendEntryReceipt(id) {
@@ -1019,10 +1172,9 @@ function sendOptions(item) {
   const person = client(item.clientId);
   const link = publicLink(item);
   const content = `Olá, ${person.name}. Segue o orçamento em PDF da ${orderNumber(item)} no valor de ${money(total(item))}. Acesse o link para aprovar ou recusar o serviço: ${link}`;
-  const email = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(`Orçamento ${orderNumber(item)}`)}&body=${encodeURIComponent(content)}`;
   return `<div class="send-channel-stack">
-    ${whatsappSendOption(person, content)}
-    ${person.email ? `<a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail · ${safe(person.email)}</a>` : missingClientContact(person, 'E-mail')}
+    ${whatsappSendOption(person, content, item, 'quote')}
+    ${emailSendOption(person, content, item, 'quote', `Orçamento ${orderNumber(item)}`)}
   </div>`;
 }
 
@@ -1184,6 +1336,42 @@ async function dialogAction(command, id, record, message, tab) {
   }
 }
 
+function confirmOrderDeletion(id) {
+  const item = order(id);
+  if (!item) return;
+  const hasCharge = state.charges.some(charge => charge.orderId === id);
+  const message = hasCharge
+    ? notice('Esta OS tem uma cobrança vinculada e não pode ser excluída, para preservar o histórico financeiro.', 'warning')
+    : notice('A exclusão é permanente e remove os dados e as atividades desta OS.', 'warning');
+  const footer = button('Cancelar', 'close', { css: 'plain' }) +
+    button('Excluir ordem', 'delete-order', { id, glyph: 'trash', css: 'danger', extra: hasCharge ? 'disabled' : '' });
+  openDialog(`Excluir ${orderNumber(item)}?`, `${model(equipment(item.equipmentId))} · ${client(item.clientId).name}`, message, footer, { width: 'narrow' });
+}
+
+function confirmClientDeletion(id) {
+  const item = client(id);
+  if (!item) return;
+  const hasLinks = state.equipment.some(record => record.clientId === id) ||
+    state.orders.some(record => record.clientId === id) ||
+    state.visits.some(record => record.clientId === id) ||
+    state.charges.some(record => record.clientId === id);
+  const message = hasLinks
+    ? notice('Este cliente possui O.S., equipamentos, visitas ou cobranças vinculadas. Resolva esses vínculos antes de excluir.', 'warning')
+    : notice('A exclusão é permanente e remove os dados deste cliente.', 'warning');
+  const footer = button('Cancelar', 'close', { css: 'plain' }) +
+    button('Excluir cliente', 'delete-client', { id, glyph: 'trash', css: 'danger', extra: hasLinks ? 'disabled' : '' });
+  openDialog(`Excluir ${item.name}?`, item.type, message, footer, { width: 'narrow' });
+}
+
+function closeRecordMenus(except = null) {
+  document.querySelectorAll('.record-menu-popover:not([hidden])').forEach(menu => {
+    const wrap = menu.closest('.record-menu-wrap');
+    if (wrap === except) return;
+    menu.hidden = true;
+    wrap?.querySelector('[data-action="record-menu"]')?.setAttribute('aria-expanded', 'false');
+  });
+}
+
 async function handleSubmit(event) {
   const authForm = event.target.closest('form[data-auth]');
   if (authForm) {
@@ -1204,6 +1392,53 @@ async function handleSubmit(event) {
       managedUsers = (await api('/api/auth/users')).users;
       renderShell(); toast('Usuário técnico criado.');
     } catch (error) { output.textContent = error.message; }
+    return;
+  }
+  const whatsappForm = event.target.closest('form[data-form="whatsapp-connect"]');
+  if (whatsappForm) {
+    event.preventDefault();
+    if (submitting) return;
+    const output = whatsappForm.querySelector('.form-error');
+    const submit = whatsappForm.querySelector('button[type="submit"]');
+    submitting = true;
+    submit.disabled = true;
+    try {
+      const result = await api('/api/integrations/whatsapp/connect', Object.fromEntries(new FormData(whatsappForm)));
+      await refreshIntegrations();
+      dialog.close();
+      renderShell();
+      toast(`WhatsApp Business conectado${result.businessName ? `: ${result.businessName}` : ''}${result.phoneNumber ? ` · ${result.phoneNumber}` : ''}.`);
+    } catch (error) {
+      output.textContent = error.message;
+    } finally {
+      submitting = false;
+      if (submit.isConnected) submit.disabled = false;
+    }
+    return;
+  }
+  const logoForm = event.target.closest('form[data-form="branding"]');
+  if (logoForm) {
+    event.preventDefault();
+    if (submitting) return;
+    const output = logoForm.querySelector('.form-error');
+    const submit = logoForm.querySelector('[data-brand-submit]');
+    const file = new FormData(logoForm).get('logo');
+    if (!(file instanceof File) || !file.size || file.size > 1_048_576 || !/^image\/(png|jpeg)$/.test(file.type)) {
+      output.textContent = 'Selecione uma imagem PNG ou JPG de até 1 MB.';
+      return;
+    }
+    submitting = true;
+    submit.disabled = true;
+    try {
+      const logo = await readFile(file);
+      await execute('branding', 'primary', { logo });
+      toast('Logomarca salva.');
+    } catch (error) {
+      if (output.isConnected) output.textContent = error.message;
+    } finally {
+      submitting = false;
+      if (submit.isConnected) submit.disabled = false;
+    }
     return;
   }
   const form = event.target.closest('form[data-form]');
@@ -1283,6 +1518,8 @@ async function copyLink(id) {
 }
 
 function handleClick(event) {
+  const menuWrap = event.target.closest('.record-menu-wrap');
+  closeRecordMenus(menuWrap);
   const target = event.target.closest('[data-action]');
   if (!target) return;
   const { action, id, tab, decision } = target.dataset;
@@ -1306,6 +1543,17 @@ function handleClick(event) {
     }
     case 'new-order': return newOrder(id);
     case 'connect-account': return connectAccount(id);
+    case 'configure-whatsapp': return configureWhatsApp();
+    case 'disconnect-whatsapp':
+      return api('/api/integrations/whatsapp/disconnect', {}).then(async () => {
+        await refreshIntegrations(); renderShell(); toast('WhatsApp Business desconectado.');
+      }).catch(error => toast(error.message, 'error'));
+    case 'disconnect-gmail':
+      return api('/api/integrations/google/disconnect', {}).then(async () => {
+        await refreshIntegrations(); renderShell(); toast('Gmail desconectado.');
+      }).catch(error => toast(error.message, 'error'));
+    case 'remove-logo': return dialogAction('branding', 'primary', { logo: '' }, 'Logomarca removida.');
+    case 'send-integrated-document': return sendIntegratedDocument(target.dataset.provider, id, target.dataset.kind);
     case 'register-order-party': {
       const clientId = target.closest('form').elements.clientId.value;
       if (id === 'equipment' && !clientId) return;
@@ -1313,6 +1561,36 @@ function handleClick(event) {
     }
     case 'open-order': return showOrder(id);
     case 'order-tab': return showOrder(id, tab);
+    case 'record-menu': {
+      const menu = target.closest('.record-menu-wrap')?.querySelector('.record-menu-popover');
+      if (!menu) return;
+      if (!menu.hidden) {
+        closeRecordMenus();
+        return;
+      }
+      menu.hidden = false;
+      const anchor = target.getBoundingClientRect();
+      const bounds = menu.getBoundingClientRect();
+      const gap = 5;
+      const pad = 8;
+      const top = anchor.bottom + bounds.height + gap <= window.innerHeight - pad
+        ? anchor.bottom + gap
+        : Math.max(pad, anchor.top - bounds.height - gap);
+      const left = Math.min(window.innerWidth - bounds.width - pad, Math.max(pad, anchor.right - bounds.width));
+      menu.style.top = `${top}px`;
+      menu.style.left = `${left}px`;
+      target.setAttribute('aria-expanded', 'true');
+      return;
+    }
+    case 'delete-order-prompt':
+      closeRecordMenus();
+      return confirmOrderDeletion(id);
+    case 'delete-order': return dialogAction('delete-order', id, {}, 'Ordem de serviço excluída.');
+    case 'delete-client-prompt':
+      closeRecordMenus();
+      return confirmClientDeletion(id);
+    case 'delete-client': return dialogAction('delete-client', id, {}, 'Cliente excluído.');
+    case 'start-bench': return dialogAction('stage', id, { stage: 1 }, 'Status atualizado para Equipamento em análise técnica.', 'details');
     case 'history': return showHistory(id);
     case 'orders-filter':
       filters.orders.stage = id;
@@ -1390,7 +1668,7 @@ function handleInput(event) {
 const readFile = file => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(reader.result);
-  reader.onerror = () => reject(new Error('Não foi possível abrir a foto.'));
+  reader.onerror = () => reject(new Error('Não foi possível abrir a imagem.'));
   reader.readAsDataURL(file);
 });
 
@@ -1427,6 +1705,28 @@ async function handleChange(event) {
       dialog.querySelector('.form-error').textContent = '';
     } catch (error) {
       formError(error);
+    }
+  } else if (element.hasAttribute('data-brand-logo')) {
+    const file = element.files?.[0];
+    const logoForm = element.form;
+    const output = logoForm?.querySelector('.form-error');
+    const submit = logoForm?.querySelector('[data-brand-submit]');
+    if (!file) return;
+    if (file.size > 1_048_576 || !/^image\/(png|jpeg)$/.test(file.type)) {
+      element.value = '';
+      if (submit) submit.disabled = true;
+      if (output) output.textContent = 'Selecione uma imagem PNG ou JPG de até 1 MB.';
+      return;
+    }
+    try {
+      const source = await readFile(file);
+      const preview = document.querySelector('#brand-logo-preview');
+      if (!preview || !element.isConnected) return;
+      preview.innerHTML = `<img src="${safe(source)}" alt="Prévia da logomarca">`;
+      if (submit) submit.disabled = false;
+      if (output) output.textContent = '';
+    } catch (error) {
+      if (output) output.textContent = error.message;
     }
   } else if (form?.dataset.form === 'route') updateRoute();
 }
@@ -1468,7 +1768,7 @@ function renderTracking(record) {
   const quote = record.quote;
   trackingRevision = quote?.revision;
   app.innerHTML = `<main class="public-shell"><article class="panel public-card">
-    ${brand}<div><h1>Acompanhar ordem #${record.number}</h1><p>${safe(record.machine)}</p></div>
+    ${brandMarkup(record.logo)}<div><h1>Acompanhar ordem #${record.number}</h1><p>${safe(record.machine)}</p></div>
     <div class="summary-row">${chip(record.stage, record.stageIndex)}</div>
     ${record.quoteSentAt && !quote?.approval ? '<p class="tracking-hint">Verifique seu WhatsApp ou a caixa de entrada do e-mail (seu orçamento já foi enviado).</p>' : ''}
     <p>Entrada em <strong>${date(record.entry)}</strong> · Previsão de entrega <strong>${date(record.due)}</strong></p>
@@ -1508,11 +1808,11 @@ function renderPrint(kind, id) {
     sheet = `<section class="print-sheet barcode-sheet"><h1>${orderNumber(item)}</h1>
       <p>${safe(model(machine))}<br>Série ${safe(machine.serial)}</p><img src="/api/media/barcode/${safe(item.id)}" alt="Código de barras da ${orderNumber(item)}"></section>`;
   } else if (kind === 'cobranca') {
-    sheet = `<section class="print-sheet">${brand}<h1>Recibo de pagamento</h1>
+    sheet = `<section class="print-sheet">${brandMarkup()}<h1>Recibo de pagamento</h1>
       <p>Recebemos de <strong>${safe(person.name)}</strong> a importância de <strong>${money(charge.total)}</strong> para a ordem de serviço ${orderNumber(item)}.</p>
       <p>Recebimento em ${timestamp(charge.paidAt)} via ${safe(charge.method)}.</p></section>`;
   } else {
-    sheet = `<section class="print-sheet">${brand}<h1>Comprovante de entrada · ${orderNumber(item)}</h1>
+    sheet = `<section class="print-sheet">${brandMarkup()}<h1>Comprovante de entrada · ${orderNumber(item)}</h1>
       <p><strong>Cliente</strong> ${safe(person.name)}<br><strong>Equipamento</strong> ${safe(model(machine))}<br><strong>Série</strong> ${safe(machine.serial)}</p>
       <p><strong>Entrada</strong> ${date(item.entry)} · <strong>Previsão</strong> ${date(item.due)}<br><strong>Contador</strong> ${item.meterIn ?? '—'}</p>
       <p><strong>Defeito relatado</strong> ${safe(item.issue)}<br><strong>Acessórios</strong> ${safe(item.accessories.join(', ') || 'Nenhum registrado')}</p>
@@ -1544,13 +1844,21 @@ async function initialize() {
     if (!auth.initialized || !auth.user) { renderAuth(auth.initialized); return; }
     sessionUser = auth.user;
     syncState(await api('/api/state'));
+    await refreshIntegrations();
+    const integrationResult = new URLSearchParams(location.search).get('integration');
+    if (integrationResult) {
+      history.replaceState(null, '', `${location.pathname}${location.hash}`);
+      if (integrationResult === 'gmail-connected') toast('Gmail conectado com autorização do Google.');
+      else if (integrationResult === 'gmail-cancelled') toast('A conexão do Gmail foi cancelada.', 'error');
+      else toast('Não foi possível concluir a conexão do Gmail. Confira o OAuth do servidor.', 'error');
+    }
     if (path.startsWith('/imprimir/')) {
       const [, , kind, id] = path.split('/');
       renderPrint(kind, id);
       return;
     }
     page = pageInfo.has(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
-    if (sessionUser.role !== 'admin' && ['finance', 'reports', 'users'].includes(page)) page = 'overview';
+    if (sessionUser.role !== 'admin' && ['finance', 'reports', 'users', 'branding'].includes(page)) page = 'overview';
     renderShell();
     handleDrag();
     document.addEventListener('keydown', event => {
@@ -1571,7 +1879,7 @@ async function initialize() {
       if (!document.hidden && !dialog.open && !dragged && !document.activeElement?.matches('input,select,textarea')) refresh().catch(() => {});
     }, 9000);
   } catch (error) {
-    app.innerHTML = `<main class="public-shell"><section class="panel public-card">${brand}
+    app.innerHTML = `<main class="public-shell"><section class="panel public-card">${brandMarkup()}
       ${empty('Não foi possível abrir esta página', error.message, 'warning-circle')}
       <a class="button" href="${safe(path)}">Tentar novamente</a></section></main>`;
   }

@@ -59,7 +59,7 @@ export function sampleData() {
     'Linhas na impressão', 'Impressora não liga', 'Falha na leitura de etiquetas', 'Papel não é puxado',
     'Impressão irregular', 'Manchas no papel', 'Vazamento de tinta', 'Impressão com falhas', 'Ruídos na impressão'];
   const state = {
-    clients, equipment, stock, orders: [], visits: [], contracts: [], charges: [],
+    clients, equipment, stock, orders: [], visits: [], contracts: [], charges: [], branding: [],
     activities: [], sequence: 1061, demo: true
   };
   const pattern = [3, 2, 3, 4, 0, 2, 3, 0, 2, 0, 4, 3, 5, 5, 5];
@@ -95,7 +95,7 @@ export function sampleData() {
 export function emptyData() {
   return {
     clients: [], equipment: [], stock: [], orders: [], visits: [], contracts: [],
-    charges: [], activities: [], sequence: 1000, demo: false
+    charges: [], branding: [], activities: [], sequence: 1000, demo: false
   };
 }
 
@@ -226,7 +226,7 @@ function log(state, order, text) {
   state.activities.length = Math.min(state.activities.length, 50);
 }
 
-export function advanceTimedStages(state, now = Date.now()) {
+export function migrateOrderStages(state, now = Date.now()) {
   let changed = false;
   for (const order of state.orders) {
     if (order.stageVersion !== 2) {
@@ -239,11 +239,6 @@ export function advanceTimedStages(state, now = Date.now()) {
     }
     if (!order.createdAt) {
       order.createdAt = order.openedAt || new Date(now).toISOString();
-      changed = true;
-    }
-    if (order.stage === 0 && now - Date.parse(order.createdAt) >= 60 * 60 * 1000) {
-      order.stage = 1;
-      log(state, order, 'iniciada a análise técnica automaticamente');
       changed = true;
     }
   }
@@ -317,6 +312,29 @@ export function mutate(state, command, data) {
     case 'visit': return saveVisit(state, id, record);
     case 'contract': return saveContract(state, id, record);
     case 'order': return updateOrder(state, id, record);
+    case 'branding': {
+      const logo = String(record.logo ?? '');
+      requireValue(!logo || (logo.length <= 1_400_000 && /^data:image\/(?:png|jpeg);base64,[a-z0-9+/]+=*$/i.test(logo)) || /^\/api\/media\/logo\/[\da-f]{64}$/i.test(logo), 'Envie uma logomarca PNG ou JPEG de até 1 MB.');
+      state.branding = logo ? [{ id: 'primary', logo }] : [];
+      return;
+    }
+    case 'delete-client': {
+      const client = findBy(state.clients, id, 'Cliente');
+      const hasLinks = state.equipment.some(item => item.clientId === client.id) ||
+        state.orders.some(item => item.clientId === client.id) ||
+        state.visits.some(item => item.clientId === client.id) ||
+        state.charges.some(item => item.clientId === client.id);
+      requireValue(!hasLinks, 'Este cliente possui cadastros vinculados e não pode ser excluído.');
+      state.clients = state.clients.filter(item => item.id !== client.id);
+      return;
+    }
+    case 'delete-order': {
+      const order = findBy(state.orders, id, 'Ordem de serviço');
+      requireValue(!state.charges.some(charge => charge.orderId === order.id), 'Não é possível excluir uma O.S. com cobrança vinculada.');
+      state.orders = state.orders.filter(item => item.id !== order.id);
+      state.activities = state.activities.filter(activity => activity.number !== order.number);
+      return;
+    }
     case 'clear-demo': return removeDemo(state);
   }
   if (command === 'payment') {
@@ -355,9 +373,10 @@ export function mutate(state, command, data) {
       if (stage === 5) requireValue(order.stage === 4, 'Conclua o serviço antes de registrar a entrega.');
       else {
         requireValue(!order.finalizedAt, 'Uma OS concluída só pode seguir para a entrega.');
+        if (stage === 1) requireValue(order.stage === 0, 'A análise técnica só pode começar após a avaliação inicial.');
         if (stage === 2) requireValue(order.quoteSentAt && !order.approval, 'Disponibilize o orçamento na aba Orçamento.');
         if (stage === 3) requireValue(order.approval?.decision === 'Aprovado' || total(order) === 0, 'Aprove o orçamento antes de iniciar o serviço.');
-        requireValue(![1, 2, 3].includes(stage), 'Este status é alterado automaticamente pelo sistema.');
+        requireValue(![2, 3].includes(stage), 'Este status é atualizado pelo fluxo de orçamento e aprovação.');
       }
       order.stage = stage;
       log(state, order, `movida para ${stages[stage]}`);
