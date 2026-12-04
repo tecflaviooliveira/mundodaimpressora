@@ -24,6 +24,10 @@ function brandMarkup(logo = state?.branding?.find(item => item.id === 'primary')
   return `<div class="brand"><span class="brand-icon ${logo ? 'has-logo' : ''}">${logo ? `<img class="brand-logo" src="${safe(logo)}" alt="Logomarca">` : icon('printer')}</span><div><span class="brand-name">Mundo da Impressora</span><span class="brand-desc">Assistência técnica</span></div></div>`;
 }
 
+function serviceOrderBrandMarkup(item, label = 'Ordem de serviço') {
+  return `<div class="service-order-brand">${brandMarkup()}<div class="service-order-brand-reference"><span>${safe(label)}</span><strong>${safe(orderNumber(item))}</strong></div></div>`;
+}
+
 const navigation = [
   { label: 'Operação', pages: [
     ['overview', 'Visão geral', 'squares-four'], ['orders', 'Ordens de serviço', 'clipboard-text'],
@@ -42,7 +46,6 @@ let version;
 let meta;
 let sessionUser;
 let managedUsers = [];
-let integrations = { gmail: { configured: false, connected: false, missing: [] }, whatsapp: { configured: false, missing: [] } };
 let page = 'overview';
 let mobile = false;
 let photos = [];
@@ -284,7 +287,6 @@ function go(target) {
   history.replaceState(null, '', target === 'overview' ? '/' : `/#${target}`);
   if (target === 'users') api('/api/auth/users').then(result => { managedUsers = result.users; renderShell(); }).catch(error => toast(error.message, 'error'));
   renderShell();
-  if (target === 'connections') refreshIntegrations().then(() => { if (page === 'connections') renderShell(); });
 }
 
 function localDay(value) {
@@ -486,82 +488,22 @@ function brandingPage() {
 }
 
 function connectionsPage() {
-  const gmail = integrations.gmail ?? {};
-  const whatsapp = integrations.whatsapp ?? {};
-  const gmailStatus = gmail.connected ? `Conectado${gmail.email ? ` · ${gmail.email}` : ''}` : gmail.configured ? 'Pronto para conectar' : 'Configuração necessária';
-  const whatsappStatus = whatsapp.connected ? `Conectado${whatsapp.label ? ` · ${whatsapp.label}` : ''}` : 'Configuração necessária';
-  const gmailAction = sessionUser?.role !== 'admin' ? chip('Gerenciado pelo administrador', 0) : gmail.connected
-    ? button('Desconectar Gmail', 'disconnect-gmail', { glyph: 'link-break', css: 'plain' })
-    : button('Conectar Gmail', 'connect-account', { id: 'gmail', glyph: 'link-simple', css: gmail.configured ? 'primary' : '' });
-  const whatsappAction = sessionUser?.role !== 'admin' ? chip('Gerenciado pelo administrador', 0)
-    : `${button(whatsapp.configured ? 'Verificar conexão' : 'Adicionar WhatsApp Business', 'connect-account', { id: 'whatsapp', glyph: whatsapp.configured ? 'arrows-clockwise' : 'link-simple', css: 'primary' })}${button(whatsapp.configured ? 'Atualizar acesso' : 'Configurar', 'configure-whatsapp', { glyph: 'gear-six' })}${whatsapp.source === 'app' ? button('Desconectar', 'disconnect-whatsapp', { glyph: 'link-break', css: 'plain' }) : ''}`;
-  return `${heading('Conectar contas', 'Conecte os canais usados para falar com seus clientes.')}
+  return `${heading('Conectar contas', 'Abra os aplicativos que você já usa para falar com seus clientes.')}
     <div class="connection-grid">
       <section class="panel connection-card">
         <div class="connection-icon email">${icon('envelope-simple')}</div>
-        <div class="connection-copy"><div class="connection-title"><h2>Gmail</h2>${chip(gmailStatus, gmail.connected ? 5 : gmail.configured ? 4 : 0)}</div>
-          <p>Envie orçamentos e ordens de serviço para o e-mail cadastrado do cliente.</p></div>
-        <div class="connection-actions">${gmailAction}</div>
+        <div class="connection-copy"><div class="connection-title"><h2>Gmail</h2>${chip('Abre no navegador', 5)}</div>
+          <p>Abre o Gmail na sessão do navegador. Ao enviar uma ordem, o destinatário, assunto e mensagem já estarão preenchidos.</p></div>
+        <div class="connection-actions"><a class="button primary" href="https://mail.google.com/mail/u/0/#inbox" target="_blank" rel="noopener noreferrer">${icon('arrow-square-out')}Abrir Gmail</a></div>
       </section>
       <section class="panel connection-card">
         <div class="connection-icon whatsapp">${icon('whatsapp-logo')}</div>
-        <div class="connection-copy"><div class="connection-title"><h2>WhatsApp Business</h2>${chip(whatsappStatus, whatsapp.configured ? 5 : 0)}</div>
-          <p>Envie o PDF e o link de aprovação para o WhatsApp cadastrado do cliente.</p></div>
-        <div class="connection-actions">${whatsappAction}</div>
+        <div class="connection-copy"><div class="connection-title"><h2>WhatsApp</h2>${chip('Abre no app ou navegador', 5)}</div>
+          <p>Abre a sessão disponível no dispositivo. Ao enviar uma ordem, o chat do cliente e a mensagem já estarão preparados.</p></div>
+        <div class="connection-actions"><a class="button primary" href="https://web.whatsapp.com/" target="_blank" rel="noopener noreferrer">${icon('arrow-square-out')}Abrir WhatsApp</a></div>
       </section>
     </div>
-    <section class="connection-security">${icon('shield-check')}<p><strong>Conexão segura</strong><br>O Gmail usa autorização OAuth do Google. O WhatsApp usa a Cloud API; o token fica somente no servidor.</p></section>`;
-}
-
-function connectAccount(provider) {
-  if (provider === 'gmail') {
-    const gmail = integrations.gmail ?? {};
-    if (sessionUser?.role !== 'admin') return toast('Somente o administrador pode conectar contas.', 'error');
-    if (gmail.connected) return toast('O Gmail já está conectado.');
-    if (gmail.configured) return location.assign('/api/integrations/google/start');
-    const missing = gmail.missing?.length ? gmail.missing.join(', ') : 'GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI e BANCADA_TOKEN_ENCRYPTION_KEY';
-    return openDialog('Configurar Gmail OAuth', 'O servidor ainda não está pronto para iniciar a conexão.', `<div class="detail-list"><p>Adicione estas variáveis secretas na hospedagem: <strong>${safe(missing)}</strong>.</p><p>O retorno OAuth esperado é <strong>${safe(`${location.origin}/api/integrations/google/callback`)}</strong>. Depois, este botão abrirá a autorização oficial do Google.</p></div>`, button('Entendi', 'close', { css: 'primary' }), { width: 'narrow' });
-  }
-  if (provider === 'whatsapp') {
-    if (sessionUser?.role !== 'admin') return toast('Somente o administrador pode configurar contas.', 'error');
-    const whatsapp = integrations.whatsapp ?? {};
-    if (whatsapp.configured) return verifyWhatsAppConnection();
-    return configureWhatsApp();
-  }
-  const configs = {
-    outlook: ['Conectar Outlook', 'A conexão do Outlook ainda precisa ser configurada para este sistema. Ela exige autorização segura da Microsoft e configuração do serviço de envio no servidor.'],
-    gmail: ['Conectar Gmail', 'A conexão do Gmail precisa ser configurada no servidor.'],
-    whatsapp: ['Conectar WhatsApp Business', 'A conexão da WhatsApp Business precisa ser configurada no servidor.']
-  };
-  const [title, details] = configs[provider] || configs.gmail;
-  openDialog(title, 'Nenhuma conta foi conectada.', `<div class="detail-list"><p>${safe(details)}</p><p class="muted">Até a configuração ser concluída, o envio continua abrindo uma mensagem preparada para você anexar o PDF e confirmar o envio.</p></div>`, button('Entendi', 'close', { css: 'primary' }), { width: 'narrow' });
-}
-
-function configureWhatsApp() {
-  if (sessionUser?.role !== 'admin') return toast('Somente o administrador pode configurar contas.', 'error');
-  const connected = Boolean(integrations.whatsapp?.configured);
-  openDialog('WhatsApp Business Cloud API', connected ? 'Atualize as credenciais da conta conectada.' : 'Cadastre as credenciais oficiais da WhatsApp Business Cloud API.', `
-    <div class="detail-list"><p>Use um token de acesso da Meta com as permissões <strong>whatsapp_business_messaging</strong> e <strong>whatsapp_business_management</strong>, além do ID do telefone cadastrado na Cloud API.</p>
-      <p>O token é enviado somente ao servidor, verificado com a Meta e armazenado criptografado. Ele não será mostrado novamente.</p>
-      ${integrations.whatsapp?.canStore ? '' : '<p class="notice warning">A hospedagem precisa da chave segura <strong>BANCADA_TOKEN_ENCRYPTION_KEY</strong> antes de salvar o token.</p>'}</div>
-    <label class="field">Token de acesso<input name="token" type="password" autocomplete="new-password" ${connected ? 'placeholder="Deixe vazio para manter o token salvo"' : 'required'}></label>
-    <label class="field" style="margin-top:12px">ID do telefone da Cloud API<input name="phoneNumberId" inputmode="numeric" autocomplete="off" ${connected ? 'placeholder="Deixe vazio para manter o ID salvo"' : 'required'}></label>`,
-    `<button class="button plain" type="button" data-action="close">Cancelar</button><button class="button primary" type="submit">${icon('check')}Salvar e verificar</button>`,
-    { width: 'narrow', form: 'whatsapp-connect' });
-}
-
-async function refreshIntegrations() {
-  try { integrations = await api('/api/integrations/status'); }
-  catch { integrations = { gmail: { configured: false, connected: false, missing: [] }, whatsapp: { configured: false, missing: [] } }; }
-}
-
-async function verifyWhatsAppConnection() {
-  try {
-    const result = await api('/api/integrations/whatsapp/verify', {});
-    integrations.whatsapp.verified = true;
-    renderShell();
-    toast(`WhatsApp Business verificado${result.businessName ? `: ${result.businessName}` : ''}${result.phoneNumber ? ` · ${result.phoneNumber}` : ''}.`);
-  } catch (error) { toast(error.message, 'error'); }
+    <section class="connection-security">${icon('shield-check')}<p><strong>Sem OAuth e sem API.</strong><br>O sistema abre sua sessão existente e prepara os dados da mensagem. Você anexa o PDF e confirma o envio no Gmail, WhatsApp ou aplicativo de e-mail.</p></section>`;
 }
 
 function openDialog(title, subtitle, content, footer = '', options = {}) {
@@ -803,7 +745,7 @@ function showOrder(id, tab = 'details') {
   } else {
     content = documentsView(item);
   }
-  openDialog(`Ordem #${item.number}`, `${model(machine)} · ${client(item.clientId).name}`, content, footer, options);
+  openDialog(`Ordem #${item.number}`, `${model(machine)} · ${client(item.clientId).name}`, `${serviceOrderBrandMarkup(item)}${content}`, footer, options);
 }
 
 function completionPreview(id, draft) {
@@ -909,7 +851,7 @@ async function embedBrandLogo(pdf) {
 
 function drawBrandLogo(page, image, pageSize, margin) {
   const { width, height } = image.scale(1);
-  const scale = Math.min(104 / width, 42 / height, 1);
+  const scale = Math.min(160 / width, 62 / height, 1);
   page.drawImage(image, {
     x: pageSize[0] - margin - width * scale,
     y: pageSize[1] - 52 - height * scale,
@@ -957,7 +899,10 @@ async function createOrderPdf(item, kind = 'service') {
   };
   addPage();
   const logo = await embedBrandLogo(pdf);
-  if (logo) drawBrandLogo(page, logo, pageSize, margin);
+  if (logo) {
+    drawBrandLogo(page, logo, pageSize, margin);
+    y = pageSize[1] - 128;
+  }
   line('MUNDO DA IMPRESSORA', { size: 10, font: bold, color: purple, gap: 24 });
   line(`${kind === 'quote' ? 'ORCAMENTO' : 'ORDEM DE SERVICO'} ${orderNumber(item)}`, { size: 19, font: bold, gap: 27 });
   const person = client(item.clientId);
@@ -1018,7 +963,10 @@ async function createEntryPdf(item) {
   };
   startPage();
   const logo = await embedBrandLogo(pdf);
-  if (logo) drawBrandLogo(page, logo, pageSize, 48);
+  if (logo) {
+    drawBrandLogo(page, logo, pageSize, 48);
+    y = pageSize[1] - 128;
+  }
   line('MUNDO DA IMPRESSORA', bold, 11, purple);
   line(`COMPROVANTE DE ENTRADA ${orderNumber(item)}`, bold, 17);
   line(`Cliente: ${client(item.clientId).name}`, bold, 11);
@@ -1047,22 +995,22 @@ function downloadPdf(file) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-function emailSendOption(person, message, item, kind, subject) {
+function emailSendOption(person, message, subject) {
   if (!person.email) return missingClientContact(person, 'E-mail');
-  if (integrations.gmail?.connected) {
-    return button('Enviar pelo Gmail', 'send-integrated-document', { id: item.id, glyph: 'envelope-simple', extra: `data-provider="gmail" data-kind="${kind}"` });
-  }
-  const email = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
-  return `<a class="button" href="${safe(email)}">${icon('envelope-simple')}E-mail · ${safe(person.email)}</a>`;
+  const gmail = new URL('https://mail.google.com/mail/');
+  gmail.search = new URLSearchParams({ view: 'cm', fs: '1', to: person.email, su: subject, body: message }).toString();
+  const mailto = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+  return `<div class="send-channel-stack"><a class="button" href="${safe(gmail.href)}" target="_blank" rel="noopener noreferrer">${icon('envelope-simple')}Abrir no Gmail · ${safe(person.email)}</a>
+    <a class="button" href="${safe(mailto)}">${icon('envelope-simple')}Abrir outro e-mail</a></div>`;
 }
 
 function serviceSendOptions(item) {
   const person = client(item.clientId);
   const message = `Olá, ${person.name}. Segue o PDF da ${orderNumber(item)}. O serviço está pronto para retirada e a garantia vai até ${date(warrantyDate(item))}.`;
   const subject = `Ordem de serviço ${orderNumber(item)}`;
-  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O PDF foi salvo no computador; anexe-o antes de enviar.</p><div class="send-channel-stack">
-    ${whatsappSendOption(person, message, item, 'service')}
-    ${emailSendOption(person, message, item, 'service', subject)}
+  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O PDF foi salvo no computador; anexe-o e confirme o envio no aplicativo aberto.</p><div class="send-channel-stack">
+    ${whatsappSendOption(person, message)}
+    ${emailSendOption(person, message, subject)}
   </div>`;
 }
 
@@ -1070,56 +1018,23 @@ function entryReceiptSendOptions(item) {
   const person = client(item.clientId);
   const message = `Olá, ${person.name}. Segue o comprovante de entrada da ${orderNumber(item)}. Acompanhe o atendimento por este link: ${publicLink(item)}`;
   const subject = `Comprovante de entrada ${orderNumber(item)}`;
-  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O comprovante em PDF foi baixado; se o envio oficial não estiver conectado, anexe-o manualmente. O link de acompanhamento já está no texto.</p><div class="send-channel-stack">
-    ${whatsappSendOption(person, message, item, 'entry')}
-    ${emailSendOption(person, message, item, 'entry', subject)}
+  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O comprovante em PDF foi baixado; anexe-o e confirme o envio no aplicativo aberto. O link de acompanhamento já está no texto.</p><div class="send-channel-stack">
+    ${whatsappSendOption(person, message)}
+    ${emailSendOption(person, message, subject)}
   </div>`;
 }
 
-function whatsappSendOption(person, message, item, kind) {
+function whatsappSendOption(person, message) {
   const number = person.phone || '';
   if (!number.trim()) return missingClientContact(person, 'WhatsApp');
-  if (integrations.whatsapp?.configured) {
-    return button('Enviar PDF pelo WhatsApp Business', 'send-integrated-document', { id: item.id, glyph: 'whatsapp-logo', css: 'primary', extra: `data-provider="whatsapp" data-kind="${kind}"` });
-  }
   const digits = number.replace(/\D/g, '');
   const phone = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
   const url = `https://wa.me/${encodeURIComponent(phone)}?text=${encodeURIComponent(message)}`;
-  return `<a class="button primary" href="${safe(url)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp-logo')}Enviar pelo WhatsApp · ${safe(number)}</a>`;
+  return `<a class="button primary" href="${safe(url)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp-logo')}Abrir WhatsApp · ${safe(number)}</a>`;
 }
 
 function missingClientContact(person, channel) {
   return `<div class="missing-contact">${notice(`${channel} não cadastrado para o cliente desta OS.`)}${button('Atualizar contato do cliente', 'edit-client', { id: person.id, glyph: 'pencil-simple' })}</div>`;
-}
-
-async function sendIntegratedDocument(provider, id, kind) {
-  if (submitting) return;
-  const item = order(id);
-  const person = client(item.clientId);
-  const message = kind === 'quote'
-    ? `Olá, ${person.name}. Segue o orçamento em PDF da ${orderNumber(item)} no valor de ${money(total(item))}. Acesse o link para aprovar ou recusar o serviço: ${publicLink(item)}`
-    : kind === 'entry'
-      ? `Olá, ${person.name}. Segue o comprovante de entrada da ${orderNumber(item)}. Acompanhe o atendimento por este link: ${publicLink(item)}`
-      : `Olá, ${person.name}. Segue o PDF da ${orderNumber(item)}. O serviço está pronto para retirada e a garantia vai até ${date(warrantyDate(item))}.`;
-  const subject = kind === 'quote' ? `Orçamento ${orderNumber(item)}` : kind === 'entry' ? `Comprovante de entrada ${orderNumber(item)}` : `Ordem de serviço ${orderNumber(item)}`;
-  submitting = true;
-  try {
-    const file = kind === 'entry' ? await createEntryPdf(item) : await createOrderPdf(item, kind === 'quote' ? 'quote' : 'service');
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-    const result = await api(`/api/integrations/${provider}/send`, {
-      to: provider === 'gmail' ? person.email : person.phone,
-      subject, text: message, pdfName: file.name, pdfBase64: btoa(binary)
-    });
-    if (dialog.open) dialog.close();
-    toast(provider === 'gmail' ? 'PDF enviado pelo Gmail.' : 'PDF enviado pelo WhatsApp Business.');
-    return result;
-  } catch (error) {
-    toast(error.message, 'error');
-  } finally {
-    submitting = false;
-  }
 }
 
 async function sendEntryReceipt(id) {
@@ -1172,9 +1087,9 @@ function sendOptions(item) {
   const person = client(item.clientId);
   const link = publicLink(item);
   const content = `Olá, ${person.name}. Segue o orçamento em PDF da ${orderNumber(item)} no valor de ${money(total(item))}. Acesse o link para aprovar ou recusar o serviço: ${link}`;
-  return `<div class="send-channel-stack">
-    ${whatsappSendOption(person, content, item, 'quote')}
-    ${emailSendOption(person, content, item, 'quote', `Orçamento ${orderNumber(item)}`)}
+  return `<p>O orçamento em PDF foi baixado. Anexe-o no aplicativo aberto e confirme o envio.</p><div class="send-channel-stack">
+    ${whatsappSendOption(person, content)}
+    ${emailSendOption(person, content, `Orçamento ${orderNumber(item)}`)}
   </div>`;
 }
 
@@ -1394,28 +1309,6 @@ async function handleSubmit(event) {
     } catch (error) { output.textContent = error.message; }
     return;
   }
-  const whatsappForm = event.target.closest('form[data-form="whatsapp-connect"]');
-  if (whatsappForm) {
-    event.preventDefault();
-    if (submitting) return;
-    const output = whatsappForm.querySelector('.form-error');
-    const submit = whatsappForm.querySelector('button[type="submit"]');
-    submitting = true;
-    submit.disabled = true;
-    try {
-      const result = await api('/api/integrations/whatsapp/connect', Object.fromEntries(new FormData(whatsappForm)));
-      await refreshIntegrations();
-      dialog.close();
-      renderShell();
-      toast(`WhatsApp Business conectado${result.businessName ? `: ${result.businessName}` : ''}${result.phoneNumber ? ` · ${result.phoneNumber}` : ''}.`);
-    } catch (error) {
-      output.textContent = error.message;
-    } finally {
-      submitting = false;
-      if (submit.isConnected) submit.disabled = false;
-    }
-    return;
-  }
   const logoForm = event.target.closest('form[data-form="branding"]');
   if (logoForm) {
     event.preventDefault();
@@ -1542,18 +1435,7 @@ function handleClick(event) {
       return;
     }
     case 'new-order': return newOrder(id);
-    case 'connect-account': return connectAccount(id);
-    case 'configure-whatsapp': return configureWhatsApp();
-    case 'disconnect-whatsapp':
-      return api('/api/integrations/whatsapp/disconnect', {}).then(async () => {
-        await refreshIntegrations(); renderShell(); toast('WhatsApp Business desconectado.');
-      }).catch(error => toast(error.message, 'error'));
-    case 'disconnect-gmail':
-      return api('/api/integrations/google/disconnect', {}).then(async () => {
-        await refreshIntegrations(); renderShell(); toast('Gmail desconectado.');
-      }).catch(error => toast(error.message, 'error'));
     case 'remove-logo': return dialogAction('branding', 'primary', { logo: '' }, 'Logomarca removida.');
-    case 'send-integrated-document': return sendIntegratedDocument(target.dataset.provider, id, target.dataset.kind);
     case 'register-order-party': {
       const clientId = target.closest('form').elements.clientId.value;
       if (id === 'equipment' && !clientId) return;
@@ -1808,11 +1690,11 @@ function renderPrint(kind, id) {
     sheet = `<section class="print-sheet barcode-sheet"><h1>${orderNumber(item)}</h1>
       <p>${safe(model(machine))}<br>Série ${safe(machine.serial)}</p><img src="/api/media/barcode/${safe(item.id)}" alt="Código de barras da ${orderNumber(item)}"></section>`;
   } else if (kind === 'cobranca') {
-    sheet = `<section class="print-sheet">${brandMarkup()}<h1>Recibo de pagamento</h1>
+    sheet = `<section class="print-sheet">${serviceOrderBrandMarkup(item, 'Recibo de pagamento')}<h1>Recibo de pagamento</h1>
       <p>Recebemos de <strong>${safe(person.name)}</strong> a importância de <strong>${money(charge.total)}</strong> para a ordem de serviço ${orderNumber(item)}.</p>
       <p>Recebimento em ${timestamp(charge.paidAt)} via ${safe(charge.method)}.</p></section>`;
   } else {
-    sheet = `<section class="print-sheet">${brandMarkup()}<h1>Comprovante de entrada · ${orderNumber(item)}</h1>
+    sheet = `<section class="print-sheet">${serviceOrderBrandMarkup(item, 'Comprovante de entrada')}<h1>Comprovante de entrada · ${orderNumber(item)}</h1>
       <p><strong>Cliente</strong> ${safe(person.name)}<br><strong>Equipamento</strong> ${safe(model(machine))}<br><strong>Série</strong> ${safe(machine.serial)}</p>
       <p><strong>Entrada</strong> ${date(item.entry)} · <strong>Previsão</strong> ${date(item.due)}<br><strong>Contador</strong> ${item.meterIn ?? '—'}</p>
       <p><strong>Defeito relatado</strong> ${safe(item.issue)}<br><strong>Acessórios</strong> ${safe(item.accessories.join(', ') || 'Nenhum registrado')}</p>
@@ -1844,14 +1726,6 @@ async function initialize() {
     if (!auth.initialized || !auth.user) { renderAuth(auth.initialized); return; }
     sessionUser = auth.user;
     syncState(await api('/api/state'));
-    await refreshIntegrations();
-    const integrationResult = new URLSearchParams(location.search).get('integration');
-    if (integrationResult) {
-      history.replaceState(null, '', `${location.pathname}${location.hash}`);
-      if (integrationResult === 'gmail-connected') toast('Gmail conectado com autorização do Google.');
-      else if (integrationResult === 'gmail-cancelled') toast('A conexão do Gmail foi cancelada.', 'error');
-      else toast('Não foi possível concluir a conexão do Gmail. Confira o OAuth do servidor.', 'error');
-    }
     if (path.startsWith('/imprimir/')) {
       const [, , kind, id] = path.split('/');
       renderPrint(kind, id);
