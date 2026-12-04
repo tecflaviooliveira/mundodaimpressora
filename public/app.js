@@ -20,12 +20,12 @@ const addCalendarDays = (value, days) => {
 };
 const warrantyDate = record => record.finalizedAt ? addCalendarDays(localDay(record.finalizedAt), 90) : '';
 const icon = name => `<i class="ph ph-${name}" aria-hidden="true"></i>`;
-function brandMarkup(logo = state?.branding?.find(item => item.id === 'primary')?.logo ?? '') {
-  return `<div class="brand"><span class="brand-icon ${logo ? 'has-logo' : ''}">${logo ? `<img class="brand-logo" src="${safe(logo)}" alt="Logomarca">` : icon('printer')}</span><div><span class="brand-name">Mundo da Impressora</span><span class="brand-desc">Assistência técnica</span></div></div>`;
+function brandMarkup(logo = state?.branding?.find(item => item.id === 'primary')?.logo ?? '', showName = true) {
+  return `<div class="brand"><span class="brand-icon ${logo ? 'has-logo' : ''}">${logo ? `<img class="brand-logo" src="${safe(logo)}" alt="Logomarca">` : icon('printer')}</span><div>${showName ? '<span class="brand-name">Mundo da Impressora</span>' : ''}<span class="brand-desc">Assistência técnica</span></div></div>`;
 }
 
 function serviceOrderBrandMarkup(item, label = 'Ordem de serviço') {
-  return `<div class="service-order-brand">${brandMarkup()}<div class="service-order-brand-reference"><span>${safe(label)}</span><strong>${safe(orderNumber(item))}</strong></div></div>`;
+  return `<div class="service-order-brand">${brandMarkup(undefined, false)}<div class="service-order-brand-reference"><span>${safe(label)}</span><strong>${safe(orderNumber(item))}</strong></div></div>`;
 }
 
 const navigation = [
