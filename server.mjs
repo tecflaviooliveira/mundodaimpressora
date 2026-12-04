@@ -269,9 +269,20 @@ async function whatsappSend(req) {
   return { sent: true, id: sent.messages?.[0]?.id ?? '' };
 }
 
+async function assetVersion() {
+  const [script, stylesheet] = await Promise.all([
+    readFile(resolve(root, 'public/app.js')),
+    readFile(resolve(root, 'public/style.css'))
+  ]);
+  return createHash('sha256').update(script).update(stylesheet).digest('hex').slice(0, 12);
+}
+
 async function staticFile(path, res) {
   const data = await readFile(resolve(root, path));
-  response(res, 200, mime[path.split('.').at(-1)], data);
+  const body = path === 'public/index.html'
+    ? Buffer.from(data.toString('utf8').replaceAll('__ASSET_VERSION__', await assetVersion()))
+    : data;
+  response(res, 200, mime[path.split('.').at(-1)], body);
 }
 
 const assets = new Map([
