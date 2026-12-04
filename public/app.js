@@ -849,15 +849,18 @@ async function embedBrandLogo(pdf) {
   return null;
 }
 
-function drawBrandLogo(page, image, pageSize, margin) {
+function drawBrandLogo(page, image, pageSize, margin, { maxWidth = 160, maxHeight = 62, align = 'right', top = 52 } = {}) {
   const { width, height } = image.scale(1);
-  const scale = Math.min(160 / width, 62 / height, 1);
+  const scale = Math.min(maxWidth / width, maxHeight / height, 1);
+  const renderedWidth = width * scale;
+  const renderedHeight = height * scale;
   page.drawImage(image, {
-    x: pageSize[0] - margin - width * scale,
-    y: pageSize[1] - 52 - height * scale,
-    width: width * scale,
-    height: height * scale
+    x: align === 'left' ? margin : pageSize[0] - margin - renderedWidth,
+    y: pageSize[1] - top - renderedHeight,
+    width: renderedWidth,
+    height: renderedHeight
   });
+  return renderedHeight;
 }
 
 async function createOrderPdf(item, kind = 'service') {
@@ -900,10 +903,10 @@ async function createOrderPdf(item, kind = 'service') {
   addPage();
   const logo = await embedBrandLogo(pdf);
   if (logo) {
-    drawBrandLogo(page, logo, pageSize, margin);
-    y = pageSize[1] - 128;
+    const logoHeight = drawBrandLogo(page, logo, pageSize, margin, { maxWidth: 110, maxHeight: 86, align: 'left', top: 26 });
+    y = pageSize[1] - 26 - logoHeight - 14;
   }
-  line('MUNDO DA IMPRESSORA', { size: 10, font: bold, color: purple, gap: 24 });
+  if (!logo) line('MUNDO DA IMPRESSORA', { size: 10, font: bold, color: purple, gap: 24 });
   line(`${kind === 'quote' ? 'ORCAMENTO' : 'ORDEM DE SERVICO'} ${orderNumber(item)}`, { size: 19, font: bold, gap: 27 });
   const person = client(item.clientId);
   const machine = equipment(item.equipmentId);
