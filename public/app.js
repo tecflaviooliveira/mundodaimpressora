@@ -451,9 +451,10 @@ function renderPage(active) {
 
 function usersPage() {
   return `${heading('Usuários', 'Cadastre contas e atualize nome de usuário ou senha. Somente administradores podem gerenciar acessos.')}
-    <section class="panel user-create"><h2>Novo usuário técnico</h2><form data-form="create-user" class="form-grid">
+    <section class="panel user-create"><h2>Novo usuário</h2><form data-form="create-user" class="form-grid">
       ${input('Usuário', 'username', '', { required: true, extra: 'minlength="3" maxlength="50" autocomplete="username"' })}
       ${input('Senha', 'password', '', { type: 'password', required: true, extra: 'minlength="8" maxlength="200" autocomplete="new-password"' })}
+      ${select('Tipo de usuário', 'role', [['admin', 'Administrador'], ['technician', 'Técnico']], 'technician', { required: true, full: true })}
       <button class="button primary full" type="submit">${icon('user-plus')}Criar usuário</button><output class="form-error full" role="alert"></output>
     </form></section>
     <section class="panel users-list" style="margin-top:15px">${panelHead('Contas ativas', 'Deixe a senha em branco para mantê-la')}
@@ -1360,9 +1361,9 @@ async function handleSubmit(event) {
     const output = usersForm.querySelector('.form-error');
     const values = Object.fromEntries(new FormData(usersForm));
     try {
-      await api('/api/auth/users', { ...values, role: 'technician' });
+      await api('/api/auth/users', values);
       managedUsers = (await api('/api/auth/users')).users;
-      renderShell(); toast('Usuário técnico criado.');
+      renderShell(); toast(values.role === 'admin' ? 'Usuário administrador criado.' : 'Usuário técnico criado.');
     } catch (error) { output.textContent = error.message; }
     return;
   }

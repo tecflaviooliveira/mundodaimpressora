@@ -329,8 +329,8 @@ async function serve(req, res, restrict) {
     if (method === 'GET' && path === '/api/auth/users') return json(res, { users: db.prepare('SELECT id,username,role,created_at FROM app_users WHERE active=1 ORDER BY username').all().map(safeUser) });
     if (method === 'POST' && path === '/api/auth/users') {
       const body = await requestJson(req); validCredentials(body);
-      const role = body.role === 'technician' ? 'technician' : null;
-      if (!role) throw new HttpError(400, 'O perfil deve ser técnico.');
+      const role = ['admin', 'technician'].includes(body.role) ? body.role : null;
+      if (!role) throw new HttpError(400, 'Selecione administrador ou técnico.');
       const next = { id: randomBytes(16).toString('hex'), username: body.username.trim(), role, created_at: new Date().toISOString() };
       try { db.prepare('INSERT INTO app_users (id,username,password_hash,role,created_at) VALUES (?,?,?,?,?)').run(next.id,next.username,hashPassword(body.password),role,next.created_at); }
       catch { throw new HttpError(409, 'Este nome de usuário já está em uso.'); }
