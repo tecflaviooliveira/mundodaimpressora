@@ -320,11 +320,17 @@ export function mutate(state, command, data) {
     }
     case 'delete-client': {
       const client = findBy(state.clients, id, 'Cliente');
-      const hasLinks = state.equipment.some(item => item.clientId === client.id) ||
-        state.orders.some(item => item.clientId === client.id) ||
-        state.visits.some(item => item.clientId === client.id) ||
-        state.charges.some(item => item.clientId === client.id);
-      requireValue(!hasLinks, 'Este cliente possui cadastros vinculados e não pode ser excluído.');
+      const equipmentIds = new Set(state.equipment.filter(item => item.clientId === client.id).map(item => item.id));
+      const orders = state.orders.filter(item => item.clientId === client.id || equipmentIds.has(item.equipmentId));
+      const orderIds = new Set(orders.map(item => item.id));
+      const orderNumbers = new Set(orders.map(item => item.number));
+      const chargeIds = new Set(state.charges.filter(item => item.clientId === client.id || orderIds.has(item.orderId)).map(item => item.id));
+      state.orders = state.orders.filter(item => !orderIds.has(item.id));
+      state.charges = state.charges.filter(item => !chargeIds.has(item.id));
+      state.visits = state.visits.filter(item => item.clientId !== client.id && !equipmentIds.has(item.equipmentId));
+      state.contracts = state.contracts.filter(item => !equipmentIds.has(item.equipmentId));
+      state.activities = state.activities.filter(item => !orderNumbers.has(item.number));
+      state.equipment = state.equipment.filter(item => !equipmentIds.has(item.id));
       state.clients = state.clients.filter(item => item.id !== client.id);
       return;
     }

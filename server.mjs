@@ -451,6 +451,13 @@ async function serve(req, res, restrict) {
       const hasCharge = target && current.charges.some(charge => charge.orderId === target.id);
       if (hasCharge) throw new HttpError(403, 'Apenas o administrador pode excluir uma OS com cobrança vinculada.');
     }
+    if (user.role === 'technician' && body.command === 'delete-client') {
+      const current = readState().state;
+      const equipmentIds = new Set(current.equipment.filter(item => item.clientId === body.id).map(item => item.id));
+      const hasOrders = current.orders.some(item => item.clientId === body.id || equipmentIds.has(item.equipmentId));
+      const hasCharges = current.charges.some(item => item.clientId === body.id || current.orders.some(order => order.id === item.orderId && (order.clientId === body.id || equipmentIds.has(order.equipmentId))));
+      if (hasOrders || hasCharges) throw new HttpError(403, 'Apenas o administrador pode excluir um cliente com ordens de serviço ou cobranças vinculadas.');
+    }
     return json(res, transition(body.version, state => mutate(state, body.command, body)));
   }
   const media = path.match(/^\/api\/media\/(qr|barcode)\/([\w-]+)$/);

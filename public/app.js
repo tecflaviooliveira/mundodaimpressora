@@ -1280,15 +1280,29 @@ function confirmOrderDeletion(id) {
 function confirmClientDeletion(id) {
   const item = client(id);
   if (!item) return;
-  const hasLinks = state.equipment.some(record => record.clientId === id) ||
-    state.orders.some(record => record.clientId === id) ||
-    state.visits.some(record => record.clientId === id) ||
-    state.charges.some(record => record.clientId === id);
-  const message = hasLinks
-    ? notice('Este cliente possui O.S., equipamentos, visitas ou cobranças vinculadas. Resolva esses vínculos antes de excluir.', 'warning')
-    : notice('A exclusão é permanente e remove os dados deste cliente.', 'warning');
+  const equipmentIds = new Set(state.equipment.filter(record => record.clientId === id).map(record => record.id));
+  const orders = state.orders.filter(record => record.clientId === id || equipmentIds.has(record.equipmentId));
+  const visits = state.visits.filter(record => record.clientId === id || equipmentIds.has(record.equipmentId));
+  const contracts = state.contracts.filter(record => equipmentIds.has(record.equipmentId));
+  const charges = state.charges.filter(record => record.clientId === id || orders.some(order => order.id === record.orderId));
+  const hasLinks = equipmentIds.size + orders.length + visits.length + contracts.length + charges.length > 0;
+  const paid = charges.filter(record => record.status === 'Pago').reduce((sum, record) => sum + record.total, 0);
+  const pending = charges.filter(record => record.status === 'Pendente').reduce((sum, record) => sum + record.total, 0);
+  const isAdmin = sessionUser?.role === 'admin';
+  const blockedForRole = hasLinks && !isAdmin && orders.length > 0;
+  const details = [
+    equipmentIds.size && `${equipmentIds.size} equipamento(s)`,
+    orders.length && `${orders.length} O.S.`,
+    visits.length && `${visits.length} visita(s)`,
+    contracts.length && `${contracts.length} contrato(s)`
+  ].filter(Boolean).join(', ');
+  const message = blockedForRole
+    ? notice('Apenas o administrador pode excluir um cliente com ordens de serviço ou cobranças vinculadas.', 'warning')
+    : hasLinks
+      ? notice(`A exclusão permanente também removerá ${details || 'os cadastros vinculados'}${charges.length ? `. Serão excluídas ${charges.length} cobrança(s)${paid ? `, abatendo ${money(paid)} dos recebimentos` : ''}${pending ? ` e ${money(pending)} dos valores pendentes` : ''}` : ''}.`, 'warning')
+      : notice('A exclusão é permanente e remove os dados deste cliente.', 'warning');
   const footer = button('Cancelar', 'close', { css: 'plain' }) +
-    button('Excluir cliente', 'delete-client', { id, glyph: 'trash', css: 'danger', extra: hasLinks ? 'disabled' : '' });
+    button('Excluir cliente', 'delete-client', { id, glyph: 'trash', css: 'danger', extra: blockedForRole ? 'disabled' : '' });
   openDialog(`Excluir ${item.name}?`, item.type, message, footer, { width: 'narrow' });
 }
 
