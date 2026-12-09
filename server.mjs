@@ -445,6 +445,12 @@ async function serve(req, res, restrict) {
     const body = await requestJson(req);
     if (!Number.isSafeInteger(body.version) || typeof body.command !== 'string') throw new HttpError(400, 'Solicitação inválida.');
     if (user.role === 'technician' && ['payment','invoice','clear-demo','branding'].includes(body.command)) throw new HttpError(403, 'Esta ação está disponível apenas para o administrador.');
+    if (user.role === 'technician' && body.command === 'delete-order') {
+      const current = readState().state;
+      const target = current.orders.find(order => order.id === body.id);
+      const hasCharge = target && current.charges.some(charge => charge.orderId === target.id);
+      if (hasCharge) throw new HttpError(403, 'Apenas o administrador pode excluir uma OS com cobrança vinculada.');
+    }
     return json(res, transition(body.version, state => mutate(state, body.command, body)));
   }
   const media = path.match(/^\/api\/media\/(qr|barcode)\/([\w-]+)$/);

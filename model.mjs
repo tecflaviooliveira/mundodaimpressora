@@ -330,8 +330,10 @@ export function mutate(state, command, data) {
     }
     case 'delete-order': {
       const order = findBy(state.orders, id, 'Ordem de serviço');
-      requireValue(!state.charges.some(charge => charge.orderId === order.id), 'Não é possível excluir uma O.S. com cobrança vinculada.');
+      const linkedCharges = state.charges.filter(charge => charge.orderId === order.id);
+      requireValue(linkedCharges.length === 0 || order.stage === 5, 'Não é possível excluir uma O.S. com cobrança vinculada antes da entrega.');
       state.orders = state.orders.filter(item => item.id !== order.id);
+      state.charges = state.charges.filter(charge => charge.orderId !== order.id);
       state.activities = state.activities.filter(activity => activity.number !== order.number);
       return;
     }

@@ -482,13 +482,13 @@ function brandingPage() {
   return `${heading('Logomarca', 'Adicione a identidade visual da assistência nos documentos e no acompanhamento da OS.')}
     <section class="panel logo-settings">
       <div class="logo-preview" id="brand-logo-preview">${logo ? `<img src="${safe(logo)}" alt="Prévia da logomarca">` : `<div>${icon('image')}<span>Nenhuma logomarca selecionada</span></div>`}</div>
-      <form data-form="branding" class="logo-settings-form">
+      <div data-form="branding" class="logo-settings-form">
         <h2>Logomarca da assistência</h2>
-        <p>Escolha um arquivo PNG ou JPG de até 1 MB. A imagem aparecerá no menu, no acompanhamento e nos documentos.</p>
-        <label class="field">Selecionar imagem<input type="file" name="logo" data-brand-logo accept="image/png,image/jpeg" required><small>Use uma imagem horizontal ou quadrada, com fundo transparente se desejar.</small></label>
+        <p>Escolha um arquivo PNG ou JPG de até 1 MB. Ele será salvo automaticamente e continuará na aplicação até você escolher outra imagem ou removê-lo.</p>
+        <label class="field">Selecionar imagem<input type="file" name="logo" data-brand-logo accept="image/png,image/jpeg"><small>Use uma imagem horizontal ou quadrada, com fundo transparente se desejar.</small></label>
         <output class="form-error" role="alert"></output>
-        <div class="logo-settings-actions"><button class="button primary" type="submit" data-brand-submit disabled>${icon('check')}Salvar logomarca</button>${logo ? button('Remover logomarca', 'remove-logo', { css: 'plain', glyph: 'trash' }) : ''}</div>
-      </form>
+        <div class="logo-settings-actions">${logo ? button('Remover logomarca', 'remove-logo', { css: 'plain', glyph: 'trash' }) : ''}</div>
+      </div>
     </section>`;
 }
 
@@ -1262,12 +1262,18 @@ async function dialogAction(command, id, record, message, tab) {
 function confirmOrderDeletion(id) {
   const item = order(id);
   if (!item) return;
-  const hasCharge = state.charges.some(charge => charge.orderId === id);
-  const message = hasCharge
-    ? notice('Esta OS tem uma cobrança vinculada e não pode ser excluída, para preservar o histórico financeiro.', 'warning')
-    : notice('A exclusão é permanente e remove os dados e as atividades desta OS.', 'warning');
+  const linkedCharges = state.charges.filter(charge => charge.orderId === id);
+  const canDelete = linkedCharges.length === 0 || item.stage === 5 && sessionUser?.role === 'admin';
+  const chargeTotal = linkedCharges.reduce((sum, charge) => sum + charge.total, 0);
+  const message = !canDelete
+    ? notice(linkedCharges.length && item.stage === 5
+      ? 'Apenas o administrador pode excluir uma OS entregue com cobrança vinculada.'
+      : 'Esta OS possui cobrança vinculada. A exclusão fica disponível após a entrega.', 'warning')
+    : linkedCharges.length
+      ? notice(`A exclusão é permanente. A cobrança vinculada de ${money(chargeTotal)} também será removida do financeiro${linkedCharges.some(charge => charge.status === 'Pago') ? ', incluindo esse valor dos recebimentos registrados' : ''}.`, 'warning')
+      : notice('A exclusão é permanente e remove os dados e as atividades desta OS.', 'warning');
   const footer = button('Cancelar', 'close', { css: 'plain' }) +
-    button('Excluir ordem', 'delete-order', { id, glyph: 'trash', css: 'danger', extra: hasCharge ? 'disabled' : '' });
+    button('Excluir ordem', 'delete-order', { id, glyph: 'trash', css: 'danger', extra: canDelete ? '' : 'disabled' });
   openDialog(`Excluir ${orderNumber(item)}?`, `${model(equipment(item.equipmentId))} · ${client(item.clientId).name}`, message, footer, { width: 'narrow' });
 }
 
@@ -1333,31 +1339,6 @@ async function handleSubmit(event) {
       renderShell();
       toast(values.password ? 'Usuário atualizado. A nova senha já está ativa.' : 'Nome de usuário atualizado.');
     } catch (error) { output.textContent = error.message; }
-    return;
-  }
-  const logoForm = event.target.closest('form[data-form="branding"]');
-  if (logoForm) {
-    event.preventDefault();
-    if (submitting) return;
-    const output = logoForm.querySelector('.form-error');
-    const submit = logoForm.querySelector('[data-brand-submit]');
-    const file = new FormData(logoForm).get('logo');
-    if (!(file instanceof File) || !file.size || file.size > 1_048_576 || !/^image\/(png|jpeg)$/.test(file.type)) {
-      output.textContent = 'Selecione uma imagem PNG ou JPG de até 1 MB.';
-      return;
-    }
-    submitting = true;
-    submit.disabled = true;
-    try {
-      const logo = await readFile(file);
-      await execute('branding', 'primary', { logo });
-      toast('Logomarca salva.');
-    } catch (error) {
-      if (output.isConnected) output.textContent = error.message;
-    } finally {
-      submitting = false;
-      if (submit.isConnected) submit.disabled = false;
-    }
     return;
   }
   const form = event.target.closest('form[data-form]');
@@ -1616,25 +1597,37 @@ async function handleChange(event) {
     }
   } else if (element.hasAttribute('data-brand-logo')) {
     const file = element.files?.[0];
-    const logoForm = element.form;
+    const logoForm = element.closest('[data-form="branding"]');
     const output = logoForm?.querySelector('.form-error');
-    const submit = logoForm?.querySelector('[data-brand-submit]');
     if (!file) return;
     if (file.size > 1_048_576 || !/^image\/(png|jpeg)$/.test(file.type)) {
       element.value = '';
-      if (submit) submit.disabled = true;
       if (output) output.textContent = 'Selecione uma imagem PNG ou JPG de até 1 MB.';
       return;
     }
+    if (submitting) return;
+    const preview = document.querySelector('#brand-logo-preview');
+    const savedLogo = state.branding?.find(item => item.id === 'primary')?.logo ?? '';
     try {
       const source = await readFile(file);
-      const preview = document.querySelector('#brand-logo-preview');
       if (!preview || !element.isConnected) return;
       preview.innerHTML = `<img src="${safe(source)}" alt="Prévia da logomarca">`;
-      if (submit) submit.disabled = false;
-      if (output) output.textContent = '';
+      submitting = true;
+      element.disabled = true;
+      if (output) output.textContent = 'Salvando logomarca…';
+      await execute('branding', 'primary', { logo: source });
+      toast('Logomarca salva e ficará armazenada até ser substituída ou removida.');
     } catch (error) {
-      if (output) output.textContent = error.message;
+      if (preview?.isConnected) preview.innerHTML = savedLogo
+        ? `<img src="${safe(savedLogo)}" alt="Logomarca atual">`
+        : `<div>${icon('image')}<span>Nenhuma logomarca selecionada</span></div>`;
+      if (output?.isConnected) output.textContent = error.message;
+    } finally {
+      submitting = false;
+      if (element.isConnected) {
+        element.disabled = false;
+        element.value = '';
+      }
     }
   } else if (form?.dataset.form === 'route') updateRoute();
 }
