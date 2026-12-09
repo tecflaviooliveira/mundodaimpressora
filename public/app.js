@@ -52,6 +52,7 @@ let photos = [];
 let dragged = '';
 let submitting = false;
 let pendingCompletion = null;
+let pendingDocumentShare = null;
 let searchReturn;
 const filters = { overview: { query: '', stage: '', view: 'list' }, orders: { query: '', stage: '', view: 'list' } };
 
@@ -222,7 +223,7 @@ function orderDisplay(key) {
       return `<tr data-action="open-order" data-id="${safe(item.id)}">
         <td><span class="row-id">#${item.number}</span></td><td><span class="row-name">${safe(machine.brand)} ${safe(machine.model)}</span><span class="row-secondary">${safe(machine.technology)}</span></td><td class="secondary-column">${safe(person.name)}</td>
         <td><div class="order-stage-cell">${stageChip(item.stage)}${item.stage === 3 ? button('Fechar', 'close-service', { id: item.id, glyph: 'check', css: 'small' }) : ''}</div></td><td class="${late ? 'danger-text' : 'muted'}">${date(item.due)}</td>
-        <td class="record-actions">${recordMenu(`Opções da OS ${item.number}`, item.id, button('Excluir ordem', 'delete-order-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' }))}</td>
+        <td class="record-actions">${sessionUser?.role === 'admin' ? recordMenu(`Opções da OS ${item.number}`, item.id, button('Excluir ordem', 'delete-order-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })) : ''}</td>
       </tr>`;
     }).join('')}</tbody></table></div>
     <div class="list-footer"><span>Exibindo ${visible.length} de ${records.length} ${records.length === 1 ? 'ordem' : 'ordens'}</span>${key === 'overview' ? textButton('Todas as ordens', 'navigate', 'orders') : ''}</div>`;
@@ -334,17 +335,17 @@ function directoryTable(key) {
     state.clients.filter(item => matches(q, [item.name, item.document, item.email, item.phone, item.city])).sort(alphabetic).map(item => [
       recordName(item.name, item.type), safe(item.document || '—'), recordName(item.phone || item.email || '—', item.phone && item.email),
       safe([item.city, item.uf].filter(Boolean).join(' / ') || '—'), state.equipment.filter(machine => machine.clientId === item.id).length,
-      recordActions(editIcon('client', item.id), recordMenu(`Opções do cliente ${item.name}`, item.id, button('Excluir cliente', 'delete-client-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })))
+      recordActions(editIcon('client', item.id), sessionUser?.role === 'admin' ? recordMenu(`Opções do cliente ${item.name}`, item.id, button('Excluir cliente', 'delete-client-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })) : '')
     ]), 'Nenhum cliente encontrado');
   if (key === 'equipment') return table(['Equipamento', 'Nº de série', 'Cliente', 'Patrimônio', ''],
     state.equipment.filter(item => matches(q, [model(item), item.serial, item.asset, client(item.clientId).name])).map(item => [
       recordName(model(item), item.technology), `<span class="row-id">${safe(item.serial)}</span>`, safe(client(item.clientId).name), safe(item.asset || '—'),
-      recordActions(button('Histórico', 'history', { id: item.id, glyph: 'clock-counter-clockwise', css: 'plain' }), editIcon('equipment', item.id), recordMenu(`Opções do equipamento ${model(item)}`, item.id, button('Excluir equipamento', 'delete-equipment-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })))
+      recordActions(button('Histórico', 'history', { id: item.id, glyph: 'clock-counter-clockwise', css: 'plain' }), editIcon('equipment', item.id), sessionUser?.role === 'admin' ? recordMenu(`Opções do equipamento ${model(item)}`, item.id, button('Excluir equipamento', 'delete-equipment-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })) : '')
     ]), 'Nenhum equipamento encontrado');
   if (key === 'stock') return table(['Item', 'Código', 'Saldo', 'Mínimo', 'Preço unitário', 'Situação', ''],
     state.stock.filter(item => matches(q, [item.name, item.sku, item.type])).sort(alphabetic).map(item => [
       recordName(item.name, item.type), safe(item.sku), `${item.amount} un.`, `${item.minimum} un.`,
-      money(item.price), hasLowStock(item) ? chip('Estoque baixo', 2) : chip('Disponível', 5), recordActions(editIcon('stock', item.id), recordMenu(`Opções do item ${item.name}`, item.id, button('Excluir item', 'delete-stock-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })))
+      money(item.price), hasLowStock(item) ? chip('Estoque baixo', 2) : chip('Disponível', 5), recordActions(editIcon('stock', item.id), sessionUser?.role === 'admin' ? recordMenu(`Opções do item ${item.name}`, item.id, button('Excluir item', 'delete-stock-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })) : '')
     ]), 'Nenhum item de estoque encontrado');
   if (key === 'agenda') {
     const visits = state.visits.filter(item => matches(q, [item.technician, client(item.clientId).name, item.address, item.status])).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
@@ -1004,54 +1005,49 @@ function downloadPdf(file) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-function emailSendOption(person, message, subject) {
-  if (!person.email) return missingClientContact(person, 'E-mail');
-  const gmail = new URL('https://mail.google.com/mail/');
-  gmail.search = new URLSearchParams({ view: 'cm', fs: '1', to: person.email, su: subject, body: message }).toString();
-  const mailto = `mailto:${encodeURIComponent(person.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
-  return `<div class="send-channel-stack"><a class="button" href="${safe(gmail.href)}" target="_blank" rel="noopener noreferrer">${icon('envelope-simple')}Abrir no Gmail · ${safe(person.email)}</a>
-    <a class="button" href="${safe(mailto)}">${icon('envelope-simple')}Abrir outro e-mail</a></div>`;
+function documentSendButtons(item, file, subject, message) {
+  const person = client(item.clientId);
+  const digits = (person.phone || '').replace(/\D/g, '');
+  const phone = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  const whatsapp = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  const email = `mailto:${encodeURIComponent(person.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+  pendingDocumentShare = { file, subject, message, whatsapp, email, person: person.name };
+  return `<div class="send-channel-stack">
+    ${button('Compartilhar PDF', 'open-share-options', { glyph: 'share-network', css: 'primary' })}
+    ${button('Salvar PDF', 'save-share-pdf', { glyph: 'download-simple' })}
+  </div>`;
 }
 
-function serviceSendOptions(item) {
+function shareTargetOptions() {
+  if (!pendingDocumentShare) return;
+  const { whatsapp, email } = pendingDocumentShare;
+  const content = `<div class="send-channel-stack">
+    <a class="button primary" data-action="share-whatsapp" href="${safe(whatsapp)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp-logo')}WhatsApp</a>
+    <a class="button" data-action="share-email" href="${safe(email)}">${icon('envelope-simple')}E-mail</a>
+  </div>`;
+  openDialog('Compartilhar PDF', pendingDocumentShare.person, content, '', { width: 'narrow' });
+}
+
+function serviceSendOptions(item, file) {
   const person = client(item.clientId);
   const message = `Olá, ${person.name}. Segue o PDF da ${orderNumber(item)}. O serviço está pronto para retirada e a garantia vai até ${date(warrantyDate(item))}.`;
   const subject = `Ordem de serviço ${orderNumber(item)}`;
-  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O PDF foi salvo no computador; anexe-o e confirme o envio no aplicativo aberto.</p><div class="send-channel-stack">
-    ${whatsappSendOption(person, message)}
-    ${emailSendOption(person, message, subject)}
-  </div>`;
+  return documentSendButtons(item, file, subject, message);
 }
 
-function entryReceiptSendOptions(item) {
+function entryReceiptSendOptions(item, file) {
   const person = client(item.clientId);
   const message = `Olá, ${person.name}. Segue o comprovante de entrada da ${orderNumber(item)}. Acompanhe o atendimento por este link: ${publicLink(item)}`;
   const subject = `Comprovante de entrada ${orderNumber(item)}`;
-  return `<p>Os destinos usam os contatos do cliente vinculado a esta OS. O comprovante em PDF foi baixado; anexe-o e confirme o envio no aplicativo aberto. O link de acompanhamento já está no texto.</p><div class="send-channel-stack">
-    ${whatsappSendOption(person, message)}
-    ${emailSendOption(person, message, subject)}
-  </div>`;
-}
-
-function whatsappSendOption(person, message) {
-  const number = person.phone || '';
-  if (!number.trim()) return missingClientContact(person, 'WhatsApp');
-  const digits = number.replace(/\D/g, '');
-  const phone = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
-  const url = `https://wa.me/${encodeURIComponent(phone)}?text=${encodeURIComponent(message)}`;
-  return `<a class="button primary" href="${safe(url)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp-logo')}Abrir WhatsApp · ${safe(number)}</a>`;
-}
-
-function missingClientContact(person, channel) {
-  return `<div class="missing-contact">${notice(`${channel} não cadastrado para o cliente desta OS.`)}${button('Atualizar contato do cliente', 'edit-client', { id: person.id, glyph: 'pencil-simple' })}</div>`;
+  return documentSendButtons(item, file, subject, message);
 }
 
 async function sendEntryReceipt(id) {
   try {
     const item = order(id);
-    downloadPdf(await createEntryPdf(item));
+    const file = await createEntryPdf(item);
     openDialog('Enviar comprovante de entrada', `${orderNumber(item)} · ${client(item.clientId).name}`,
-      entryReceiptSendOptions(item), button('Fechar', 'close'), { width: 'narrow' });
+      entryReceiptSendOptions(item, file), '', { width: 'narrow' });
   } catch (error) {
     toast(`Não foi possível preparar o comprovante: ${error.message}`, 'error');
   }
@@ -1076,11 +1072,11 @@ async function finishOrderFromPreview(send) {
     await execute('stage', pending.id, { stage: 4 }, version);
     pendingCompletion = null;
     const item = order(pending.id);
-    downloadPdf(file);
     if (send) {
       openDialog('Enviar PDF para o cliente', `${orderNumber(item)} · ${client(item.clientId).name}`,
-        serviceSendOptions(item), button('Fechar', 'close'), { width: 'narrow' });
+        serviceSendOptions(item, file), '', { width: 'narrow' });
     } else {
+      downloadPdf(file);
       showOrder(pending.id, 'details');
       toast('OS concluída e PDF salvo.');
     }
@@ -1091,15 +1087,12 @@ async function finishOrderFromPreview(send) {
   }
 }
 
-function sendOptions(item) {
+function sendOptions(item, file) {
   if (meta.trackingRestricted) return notice('O link de acompanhamento exige acesso autorizado neste site.');
   const person = client(item.clientId);
   const link = publicLink(item);
   const content = `Olá, ${person.name}. Segue o orçamento em PDF da ${orderNumber(item)} no valor de ${money(total(item))}. Acesse o link para aprovar ou recusar o serviço: ${link}`;
-  return `<p>O orçamento em PDF foi baixado. Anexe-o no aplicativo aberto e confirme o envio.</p><div class="send-channel-stack">
-    ${whatsappSendOption(person, content)}
-    ${emailSendOption(person, content, `Orçamento ${orderNumber(item)}`)}
-  </div>`;
+  return documentSendButtons(item, file, `Orçamento ${orderNumber(item)}`, content);
 }
 
 function budgetView(item) {
@@ -1110,10 +1103,10 @@ function budgetView(item) {
   </section>`;
 }
 
-function openSendQuote(id) {
+function openSendQuote(id, file) {
   const item = order(id);
   openDialog('Enviar orçamento', `${orderNumber(item)} · ${client(item.clientId).name}`,
-    sendOptions(item), button('Fechar', 'close'), { width: 'narrow' });
+    sendOptions(item, file), '', { width: 'narrow' });
 }
 
 async function sendQuote(id) {
@@ -1122,9 +1115,8 @@ async function sendQuote(id) {
   try {
     if (!order(id).quoteSentAt) await execute('send-quote', id, {});
     const file = await createOrderPdf(order(id), 'quote');
-    downloadPdf(file);
     showOrder(id, 'budget');
-    openSendQuote(id);
+    openSendQuote(id, file);
   } catch (error) {
     formError(error);
   } finally {
@@ -1480,6 +1472,19 @@ function handleClick(event) {
       return;
     case 'search': return openSearch();
     case 'activity': return activity();
+    case 'open-share-options': return shareTargetOptions();
+    case 'save-share-pdf': {
+      if (!pendingDocumentShare?.file) return;
+      downloadPdf(pendingDocumentShare.file);
+      return toast('PDF salvo.');
+    }
+    case 'share-whatsapp':
+    case 'share-email':
+      if (pendingDocumentShare?.file) {
+        downloadPdf(pendingDocumentShare.file);
+        toast('PDF salvo. Anexe-o no aplicativo aberto.');
+      }
+      return;
     case 'close': {
       const layer = target.closest('dialog');
       if (!(layer === registrationDialog && submitting)) layer.close();
