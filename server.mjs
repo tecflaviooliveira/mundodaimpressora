@@ -134,11 +134,17 @@ function publicView(state, token) {
   const order = state.orders.find(item => item.token === token);
   if (!order) throw new HttpError(404, 'Este link de acompanhamento expirou ou não existe.');
   const machine = state.equipment.find(item => item.id === order.equipmentId);
+  const person = state.clients.find(item => item.id === order.clientId);
   const quote = order.quoteSentAt && total(order) > 0 ? {
     labor: order.labor, items: order.budget.map(({ name, quantity, price }) => ({ name, quantity, price })),
     total: total(order), approval: order.approval, available: !order.approval && !order.finalizedAt, revision: order.quoteToken
   } : null;
-  return { number: order.number, machine: `${machine.brand} ${machine.model}`, stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due, quote, quoteSentAt: order.quoteSentAt, logo: state.branding?.find(item => item.id === 'primary')?.logo ?? '' };
+  return {
+    number: order.number, client: person.name, machine: `${machine.brand} ${machine.model}`, serial: machine.serial,
+    issue: order.issue, diagnosis: order.diagnosis, work: order.work,
+    stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due,
+    quote, quoteSentAt: order.quoteSentAt, logo: state.branding?.find(item => item.id === 'primary')?.logo ?? ''
+  };
 }
 
 async function requestJson(req) {

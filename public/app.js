@@ -193,7 +193,7 @@ function orderToolbar(key) {
 }
 
 function orderMatch(item, { stage, query }) {
-  if (stage === 'open' && item.stage === 5) return false;
+  if (stage === 'open' && item.stage >= 5) return false;
   if (stage === 'approval' && (item.stage !== 2 || item.approval)) return false;
   if (stage && !['open', 'approval'].includes(stage) && item.stage !== Number(stage)) return false;
   const machine = equipment(item.equipmentId);
@@ -1722,16 +1722,32 @@ function handleDrag() {
 
 let trackingRoute;
 let trackingRevision;
+function trackingQuoteDocument(record, quote) {
+  return `<article class="service-preview quote-pdf-preview">
+    <header><span class="eyebrow">Orçamento</span><h2>${orderNumber(record)}</h2><p>${safe(record.client)} · ${safe(record.machine)} · Série ${safe(record.serial)}</p></header>
+    <section><h3>Atendimento</h3>
+      <p><strong>Defeito relatado</strong>${safe(record.issue || 'Não informado')}</p>
+      <p><strong>Diagnóstico</strong>${safe(record.diagnosis || 'Não informado')}</p>
+      <p><strong>Procedimentos realizados</strong>${safe(record.work || 'Não informado')}</p>
+    </section>
+    <section><h3>Peças e mão de obra</h3>
+      ${quote.items.length ? table(['Peça ou insumo', 'Qtd.', 'Unitário', 'Subtotal'], quote.items.map(line => [safe(line.name), line.quantity, money(line.price), money(line.quantity * line.price)])) : '<p>Nenhuma peça ou insumo registrado.</p>'}
+      <p><strong>Mão de obra</strong>${money(quote.labor)}</p>
+      <div class="total-line"><strong>Total do orçamento</strong><output>${money(quote.total)}</output></div>
+    </section>
+    <section class="quote-approval-note"><strong>Autorização do serviço</strong><span>Use os botões abaixo para aprovar ou recusar este orçamento.</span></section>
+  </article>`;
+}
+
 function renderTracking(record) {
   const quote = record.quote;
   trackingRevision = quote?.revision;
-  app.innerHTML = `<main class="public-shell"><article class="panel public-card">
+  app.innerHTML = `<main class="public-shell"><article class="panel public-card quote-public-card">
     ${brandMarkup(record.logo)}<div><h1>Acompanhar ordem #${record.number}</h1><p>${safe(record.machine)}</p></div>
     <div class="summary-row">${chip(record.stage, record.stageIndex)}</div>
     ${record.quoteSentAt && !quote?.approval ? '<p class="tracking-hint">Verifique seu WhatsApp ou a caixa de entrada do e-mail (seu orçamento já foi enviado).</p>' : ''}
     <p>Entrada em <strong>${date(record.entry)}</strong> · Previsão de entrega <strong>${date(record.due)}</strong></p>
-    ${quote ? `<h2>Orçamento</h2><p>Mão de obra <strong>${money(quote.labor)}</strong></p>${budgetLinesTable(quote.items)}
-      <div class="total-line"><strong>Total</strong><strong>${money(quote.total)}</strong></div>
+    ${quote ? `${trackingQuoteDocument(record, quote)}
       ${quote.approval ? notice(`Orçamento ${quote.approval.decision.toLowerCase()} em ${timestamp(quote.approval.at)}.`) : ''}
       ${quote.available ? `<div class="toolbar-group">${button('Aprovar orçamento', 'tracking-decision', { css: 'primary', glyph: 'check', extra: 'data-decision="Aprovado"' })}
       ${button('Recusar', 'tracking-decision', { css: 'danger', extra: 'data-decision="Recusado"' })}</div>` : ''}

@@ -2,7 +2,7 @@ const randomUUID = () => crypto.randomUUID();
 
 export const stages = [
   'Aguardando avaliação técnica', 'Equipamento em análise técnica', 'Aguardando aprovação do cliente',
-  'Serviço em andamento', 'Equipamento pronto para ser retirado', 'Entregue'
+  'Serviço em andamento', 'Equipamento pronto para ser retirado', 'Entregue', 'Serviço recusado'
 ];
 
 export const technologies = ['Jato de tinta', 'Laser', 'Térmica', 'Tanque de tinta', 'Matricial'];
@@ -284,7 +284,7 @@ export function decide(state, order, decision) {
   requireValue(!order.finalizedAt && order.quoteSentAt && !order.approval && total(order) > 0, 'Este orçamento não está disponível para decisão.');
   requireValue(['Aprovado', 'Recusado'].includes(decision), 'Decisão inválida.');
   order.approval = { decision, at: new Date().toISOString() };
-  if (decision === 'Aprovado') order.stage = 3;
+  order.stage = decision === 'Aprovado' ? 3 : 6;
   log(state, order, `com orçamento ${decision.toLowerCase()}`);
 }
 
@@ -388,7 +388,7 @@ export function mutate(state, command, data) {
       order.stage = 1;
       return;
     case 'stage': {
-      const stage = count(record.stage, 'Status', 5);
+      const stage = count(record.stage, 'Status', 6);
       if (stage === order.stage) return;
       if (stage === 4) {
         requireValue(order.stage === 3, 'O serviço precisa estar em andamento para ser concluído.');
@@ -400,7 +400,7 @@ export function mutate(state, command, data) {
         if (stage === 1) requireValue(order.stage === 0, 'A análise técnica só pode começar após a avaliação inicial.');
         if (stage === 2) requireValue(order.quoteSentAt && !order.approval, 'Disponibilize o orçamento na aba Orçamento.');
         if (stage === 3) requireValue(order.approval?.decision === 'Aprovado' || total(order) === 0, 'Aprove o orçamento antes de iniciar o serviço.');
-        requireValue(![2, 3].includes(stage), 'Este status é atualizado pelo fluxo de orçamento e aprovação.');
+        requireValue(![2, 3, 6].includes(stage), 'Este status é atualizado pelo fluxo de orçamento e aprovação.');
       }
       order.stage = stage;
       log(state, order, `movida para ${stages[stage]}`);
