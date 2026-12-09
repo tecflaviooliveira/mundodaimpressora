@@ -13,7 +13,7 @@ npm start
 
 Acesse [Mundo da Impressora](http://127.0.0.1:4317/) no navegador. O servidor salva os registros em `data/bancada.sqlite`. A base é iniciada com exemplos. Para criar uma base vazia, defina `BANCADA_DEMO=0` antes da primeira execução ou remova os exemplos pelo painel de alertas.
 
-No primeiro acesso, crie o usuário administrador e a senha. Depois, o administrador pode cadastrar usuários técnicos em **Gestão → Usuários**. O perfil técnico não acessa Financeiro, Relatórios nem o faturamento mensal; os dados de cobranças também são filtrados na API. Senhas são armazenadas com hash e as sessões usam cookies HttpOnly.
+No primeiro acesso, crie o usuário administrador e a senha. Em **Gestão → Usuários**, o administrador pode cadastrar técnicos e alterar o nome de usuário ou senha das contas. Ao trocar uma senha, as sessões ativas dessa conta são encerradas. O perfil técnico não acessa Financeiro, Relatórios nem o faturamento mensal; os dados de cobranças também são filtrados na API. Senhas são armazenadas com hash e as sessões usam cookies HttpOnly.
 
 ## Hospedagem online
 

@@ -336,6 +336,24 @@ async function serve(req, res, restrict) {
       catch { throw new HttpError(409, 'Este nome de usuário já está em uso.'); }
       return json(res, { user: safeUser(next) }, 201);
     }
+    const managedUser = path.match(/^\/api\/auth\/users\/([\da-f-]+)$/i);
+    if (method === 'PATCH' && managedUser) {
+      const body = await requestJson(req);
+      const target = db.prepare('SELECT id,username,role,created_at FROM app_users WHERE id=? AND active=1').get(managedUser[1]);
+      if (!target) throw new HttpError(404, 'Usuário não encontrado.');
+      const hasUsername = Object.hasOwn(body, 'username');
+      const hasPassword = Object.hasOwn(body, 'password') && body.password !== '';
+      if (!hasUsername && !hasPassword) throw new HttpError(400, 'Informe um novo nome de usuário ou uma nova senha.');
+      if (hasUsername && (typeof body.username !== 'string' || !/^[\p{L}\p{N}._-]{3,50}$/u.test(body.username.trim()))) throw new HttpError(400, 'Use um usuário com 3 a 50 letras, números, ponto, hífen ou sublinhado.');
+      if (hasPassword && (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 200)) throw new HttpError(400, 'A senha deve ter pelo menos 8 caracteres.');
+      const username = hasUsername ? body.username.trim() : target.username;
+      try {
+        if (hasPassword) db.prepare('UPDATE app_users SET username=?,password_hash=? WHERE id=?').run(username, hashPassword(body.password), target.id);
+        else db.prepare('UPDATE app_users SET username=? WHERE id=?').run(username, target.id);
+      } catch { throw new HttpError(409, 'Este nome de usuário já está em uso.'); }
+      if (hasPassword) db.prepare('DELETE FROM app_sessions WHERE user_id=?').run(target.id);
+      return json(res, { user: { ...safeUser(target), username } });
+    }
     throw new HttpError(404, 'Página não encontrada.');
   }
   if (method === 'GET' && (path === '/api/state' || trackingApi.test(path))) migrateOrderStagesIfNeeded();

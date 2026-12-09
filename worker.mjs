@@ -301,6 +301,24 @@ async function route(request, env) {
       catch { throw new HttpError(409, 'Este nome de usuário já está em uso.'); }
       return json({ user: { id: next.id, username: next.username, role: next.role, createdAt: next.created_at } }, 201);
     }
+    const managedUser = path.match(/^\/api\/auth\/users\/([\da-f-]+)$/i);
+    if (method === 'PATCH' && managedUser) {
+      const body = await readBody(request);
+      const target = await env.DB.prepare('SELECT id,username,role,created_at FROM app_users WHERE id=? AND active=1').bind(managedUser[1]).first();
+      if (!target) throw new HttpError(404, 'Usuário não encontrado.');
+      const hasUsername = Object.hasOwn(body, 'username');
+      const hasPassword = Object.hasOwn(body, 'password') && body.password !== '';
+      if (!hasUsername && !hasPassword) throw new HttpError(400, 'Informe um novo nome de usuário ou uma nova senha.');
+      if (hasUsername && (typeof body.username !== 'string' || !/^[\p{L}\p{N}._-]{3,50}$/u.test(body.username.trim()))) throw new HttpError(400, 'Use um usuário com 3 a 50 letras, números, ponto, hífen ou sublinhado.');
+      if (hasPassword && (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 200)) throw new HttpError(400, 'A senha deve ter pelo menos 8 caracteres.');
+      const username = hasUsername ? body.username.trim() : target.username;
+      try {
+        if (hasPassword) await env.DB.prepare('UPDATE app_users SET username=?,password_hash=? WHERE id=?').bind(username,await passwordHash(body.password),target.id).run();
+        else await env.DB.prepare('UPDATE app_users SET username=? WHERE id=?').bind(username,target.id).run();
+      } catch { throw new HttpError(409, 'Este nome de usuário já está em uso.'); }
+      if (hasPassword) await env.DB.prepare('DELETE FROM app_sessions WHERE user_id=?').bind(target.id).run();
+      return json({ user: { id: target.id, username, role: target.role, createdAt: target.created_at } });
+    }
     throw new HttpError(404, 'Página não encontrada.');
   }
   const user = await currentUser(request, env.DB);

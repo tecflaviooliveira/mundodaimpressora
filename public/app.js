@@ -233,9 +233,9 @@ function orderPage() {
     <section class="panel is-interactive">${orderToolbar('orders')}<div id="order-display">${orderDisplay('orders')}</div></section>`;
 }
 
-async function api(route, body) {
+async function api(route, body, method = 'POST') {
   const response = await fetch(route, body ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   } : {});
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result.error || 'Não foi possível concluir a operação.'), { status: response.status });
@@ -450,14 +450,19 @@ function renderPage(active) {
 }
 
 function usersPage() {
-  return `${heading('Usuários', 'Crie contas de técnico. Administradores têm acesso a todas as áreas.')}
+  return `${heading('Usuários', 'Cadastre contas e atualize nome de usuário ou senha. Somente administradores podem gerenciar acessos.')}
     <section class="panel user-create"><h2>Novo usuário técnico</h2><form data-form="create-user" class="form-grid">
       ${input('Usuário', 'username', '', { required: true, extra: 'minlength="3" maxlength="50" autocomplete="username"' })}
       ${input('Senha', 'password', '', { type: 'password', required: true, extra: 'minlength="8" maxlength="200" autocomplete="new-password"' })}
       <button class="button primary full" type="submit">${icon('user-plus')}Criar usuário</button><output class="form-error full" role="alert"></output>
     </form></section>
-    <section class="panel" style="margin-top:15px">${panelHead('Contas ativas', 'Acesso ao sistema')}
-      ${table(['Usuário', 'Perfil', 'Criado em'], managedUsers.map(user => [safe(user.username), user.role === 'admin' ? 'Administrador' : 'Técnico', date(user.createdAt)]), 'Nenhuma conta cadastrada')}</section>`;
+    <section class="panel users-list" style="margin-top:15px">${panelHead('Contas ativas', 'Deixe a senha em branco para mantê-la')}
+      ${managedUsers.length ? managedUsers.map(user => `<article class="user-entry"><div class="user-entry-title">${avatar(user.username)}<div><strong>${safe(user.username)}</strong><small>${user.role === 'admin' ? 'Administrador' : 'Técnico'} · Criado em ${date(user.createdAt)}</small></div></div>
+        <form data-form="update-user" data-id="${safe(user.id)}" class="form-grid user-edit-form">
+          ${input('Nome de usuário', 'username', user.username, { required: true, extra: 'minlength="3" maxlength="50" autocomplete="username"' })}
+          ${input('Nova senha', 'password', '', { type: 'password', hint: 'Mínimo de 8 caracteres. Deixe em branco para não alterar.', extra: 'minlength="8" maxlength="200" autocomplete="new-password"' })}
+          <button class="button primary" type="submit">${icon('check')}Salvar alterações</button><output class="form-error full" role="alert"></output>
+        </form></article>`).join('') : empty('Nenhuma conta cadastrada')}</section>`;
 }
 
 function renderAuth(initialized) {
@@ -1309,6 +1314,24 @@ async function handleSubmit(event) {
       await api('/api/auth/users', { ...values, role: 'technician' });
       managedUsers = (await api('/api/auth/users')).users;
       renderShell(); toast('Usuário técnico criado.');
+    } catch (error) { output.textContent = error.message; }
+    return;
+  }
+  const userEditForm = event.target.closest('form[data-form="update-user"]');
+  if (userEditForm) {
+    event.preventDefault();
+    const output = userEditForm.querySelector('.form-error');
+    const values = Object.fromEntries(new FormData(userEditForm));
+    try {
+      await api(`/api/auth/users/${encodeURIComponent(userEditForm.dataset.id)}`, values, 'PATCH');
+      if (values.password && sessionUser.id === userEditForm.dataset.id) {
+        toast('Senha atualizada. Entre novamente com a nova senha.');
+        location.reload();
+        return;
+      }
+      managedUsers = (await api('/api/auth/users')).users;
+      renderShell();
+      toast(values.password ? 'Usuário atualizado. A nova senha já está ativa.' : 'Nome de usuário atualizado.');
     } catch (error) { output.textContent = error.message; }
     return;
   }
