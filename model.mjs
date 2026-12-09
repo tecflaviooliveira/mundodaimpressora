@@ -328,6 +328,22 @@ export function mutate(state, command, data) {
       state.clients = state.clients.filter(item => item.id !== client.id);
       return;
     }
+    case 'delete-equipment': {
+      const equipment = findBy(state.equipment, id, 'Equipamento');
+      const hasLinks = state.orders.some(item => item.equipmentId === equipment.id) ||
+        state.visits.some(item => item.equipmentId === equipment.id) ||
+        state.contracts.some(item => item.equipmentId === equipment.id);
+      requireValue(!hasLinks, 'Este equipamento possui ordens de serviço, visitas ou contratos vinculados e não pode ser excluído.');
+      state.equipment = state.equipment.filter(item => item.id !== equipment.id);
+      return;
+    }
+    case 'delete-stock': {
+      const stock = findBy(state.stock, id, 'Item de estoque');
+      const hasLinks = state.orders.some(order => order.budget.some(line => line.stockId === stock.id));
+      requireValue(!hasLinks, 'Este item está vinculado ao orçamento de uma ordem de serviço e não pode ser excluído.');
+      state.stock = state.stock.filter(item => item.id !== stock.id);
+      return;
+    }
     case 'delete-order': {
       const order = findBy(state.orders, id, 'Ordem de serviço');
       const linkedCharges = state.charges.filter(charge => charge.orderId === order.id);

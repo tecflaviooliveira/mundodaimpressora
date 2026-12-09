@@ -339,12 +339,12 @@ function directoryTable(key) {
   if (key === 'equipment') return table(['Equipamento', 'Nº de série', 'Cliente', 'Patrimônio', ''],
     state.equipment.filter(item => matches(q, [model(item), item.serial, item.asset, client(item.clientId).name])).map(item => [
       recordName(model(item), item.technology), `<span class="row-id">${safe(item.serial)}</span>`, safe(client(item.clientId).name), safe(item.asset || '—'),
-      recordActions(button('Histórico', 'history', { id: item.id, glyph: 'clock-counter-clockwise', css: 'plain' }), editIcon('equipment', item.id))
+      recordActions(button('Histórico', 'history', { id: item.id, glyph: 'clock-counter-clockwise', css: 'plain' }), editIcon('equipment', item.id), recordMenu(`Opções do equipamento ${model(item)}`, item.id, button('Excluir equipamento', 'delete-equipment-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })))
     ]), 'Nenhum equipamento encontrado');
   if (key === 'stock') return table(['Item', 'Código', 'Saldo', 'Mínimo', 'Preço unitário', 'Situação', ''],
     state.stock.filter(item => matches(q, [item.name, item.sku, item.type])).sort(alphabetic).map(item => [
       recordName(item.name, item.type), safe(item.sku), `${item.amount} un.`, `${item.minimum} un.`,
-      money(item.price), hasLowStock(item) ? chip('Estoque baixo', 2) : chip('Disponível', 5), recordActions(editIcon('stock', item.id))
+      money(item.price), hasLowStock(item) ? chip('Estoque baixo', 2) : chip('Disponível', 5), recordActions(editIcon('stock', item.id), recordMenu(`Opções do item ${item.name}`, item.id, button('Excluir item', 'delete-stock-prompt', { id: item.id, glyph: 'trash', css: 'record-menu-item', extra: 'role="menuitem"' })))
     ]), 'Nenhum item de estoque encontrado');
   if (key === 'agenda') {
     const visits = state.visits.filter(item => matches(q, [item.technician, client(item.clientId).name, item.address, item.status])).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
@@ -1292,6 +1292,35 @@ function confirmClientDeletion(id) {
   openDialog(`Excluir ${item.name}?`, item.type, message, footer, { width: 'narrow' });
 }
 
+function confirmEquipmentDeletion(id) {
+  const item = equipment(id);
+  if (!item) return;
+  const orderCount = state.orders.filter(record => record.equipmentId === id).length;
+  const visitCount = state.visits.filter(record => record.equipmentId === id).length;
+  const contractCount = state.contracts.filter(record => record.equipmentId === id).length;
+  const hasLinks = orderCount + visitCount + contractCount > 0;
+  const details = [orderCount && `${orderCount} O.S.`, visitCount && `${visitCount} visita(s)`, contractCount && `${contractCount} contrato(s)`].filter(Boolean).join(', ');
+  const message = hasLinks
+    ? notice(`Este equipamento está vinculado a ${details}. Remova esses vínculos antes de excluí-lo.`, 'warning')
+    : notice('A exclusão é permanente e remove a ficha deste equipamento.', 'warning');
+  const footer = button('Cancelar', 'close', { css: 'plain' }) +
+    button('Excluir equipamento', 'delete-equipment', { id, glyph: 'trash', css: 'danger', extra: hasLinks ? 'disabled' : '' });
+  openDialog(`Excluir ${model(item)}?`, `${client(item.clientId).name} · Série ${item.serial}`, message, footer, { width: 'narrow' });
+}
+
+function confirmStockDeletion(id) {
+  const item = state.stock.find(record => record.id === id);
+  if (!item) return;
+  const orderCount = state.orders.filter(order => order.budget.some(line => line.stockId === id)).length;
+  const hasLinks = orderCount > 0;
+  const message = hasLinks
+    ? notice(`Este item aparece no orçamento de ${orderCount} O.S. Remova o item desses orçamentos antes de excluí-lo.`, 'warning')
+    : notice(`A exclusão é permanente e remove ${item.amount} unidade(s) do cadastro de estoque.`, 'warning');
+  const footer = button('Cancelar', 'close', { css: 'plain' }) +
+    button('Excluir item', 'delete-stock', { id, glyph: 'trash', css: 'danger', extra: hasLinks ? 'disabled' : '' });
+  openDialog(`Excluir ${item.name}?`, `${item.sku} · Saldo: ${item.amount} un.`, message, footer, { width: 'narrow' });
+}
+
 function closeRecordMenus(except = null) {
   document.querySelectorAll('.record-menu-popover:not([hidden])').forEach(menu => {
     const wrap = menu.closest('.record-menu-wrap');
@@ -1479,6 +1508,14 @@ function handleClick(event) {
       closeRecordMenus();
       return confirmClientDeletion(id);
     case 'delete-client': return dialogAction('delete-client', id, {}, 'Cliente excluído.');
+    case 'delete-equipment-prompt':
+      closeRecordMenus();
+      return confirmEquipmentDeletion(id);
+    case 'delete-equipment': return dialogAction('delete-equipment', id, {}, 'Equipamento excluído.');
+    case 'delete-stock-prompt':
+      closeRecordMenus();
+      return confirmStockDeletion(id);
+    case 'delete-stock': return dialogAction('delete-stock', id, {}, 'Item de estoque excluído.');
     case 'start-bench': return dialogAction('stage', id, { stage: 1 }, 'Status atualizado para Equipamento em análise técnica.', 'details');
     case 'history': return showHistory(id);
     case 'orders-filter':
