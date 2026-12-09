@@ -75,7 +75,6 @@ export function sampleData() {
       issue: faults[i % faults.length], accessories: ['Cabo de força'], checks: [], photos: [],
       meterIn: 3200 + i * 120, meterOut: closed ? 3210 + i * 120 : null,
       diagnosis: closed ? 'Limpeza e calibração do conjunto de impressão.' : '',
-      work: closed ? 'Limpeza, remontagem e testes de impressão.' : '',
       budget: [], labor: closed ? [32000, 48500, 94000][i % 3] : stage === 2 ? 19500 : 0,
       quoteSentAt: stage === 2 ? new Date(`${entry}T15:00:00-03:00`).toISOString() : null,
       quoteToken: stage === 2 ? randomUUID() : null,
@@ -186,7 +185,7 @@ function saveContract(state, id, source) {
 function updateOrder(state, id, source) {
   const order = id ? findBy(state.orders, id, 'Ordem de serviço') : null;
   requireValue(!order?.finalizedAt, 'A OS já foi concluída.');
-  const editable = fields(source, ['equipmentId', 'entry', 'due', 'priority', 'technician', 'issue', 'diagnosis', 'work']);
+  const editable = fields(source, ['equipmentId', 'entry', 'due', 'priority', 'technician', 'issue', 'diagnosis']);
   const machine = findBy(state.equipment, editable.equipmentId, 'Equipamento');
   requireValue(!order || order.equipmentId === machine.id, 'O equipamento fica vinculado à OS após a abertura.');
   if (!order && source.clientId !== undefined) {

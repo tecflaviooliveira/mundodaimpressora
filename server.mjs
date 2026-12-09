@@ -141,7 +141,7 @@ function publicView(state, token) {
   } : null;
   return {
     number: order.number, client: person.name, machine: `${machine.brand} ${machine.model}`, serial: machine.serial,
-    issue: order.issue, diagnosis: order.diagnosis, work: order.work,
+    issue: order.issue, diagnosis: order.diagnosis,
     stage: stages[order.stage], stageIndex: order.stage, entry: order.entry, due: order.due,
     quote, quoteSentAt: order.quoteSentAt, logo: state.branding?.find(item => item.id === 'primary')?.logo ?? ''
   };

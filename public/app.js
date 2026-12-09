@@ -36,7 +36,7 @@ const navigation = [
   { label: 'Gestão', pages: [
     ['agenda', 'Agenda técnica', 'calendar-blank'], ['contracts', 'Contratos e garantia', 'shield-check'],
     ['finance', 'Financeiro', 'wallet'], ['reports', 'Relatórios', 'chart-bar'], ['branding', 'Logomarca', 'image'],
-    ['connections', 'Conectar contas', 'link-simple'], ['users', 'Usuários', 'user-gear']
+    ['users', 'Usuários', 'user-gear']
   ] }
 ];
 const pageInfo = new Map(navigation.flatMap(group => group.pages).map(page => [page[0], page]));
@@ -716,7 +716,7 @@ function orderForm(record, selected) {
       ${disabled ? '' : `<label class="field"><input data-photos type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Anexar fotos"><small>Até 6 fotos JPEG, PNG ou WebP de até 1 MB cada.</small></label>`}
       <div class="photo-grid" id="photo-grid">${pictures(disabled)}</div></fieldset>`,
     `<fieldset class="form-section full"><legend>Laudo técnico</legend>${formGrid([
-      textarea('Diagnóstico', 'diagnosis', r.diagnosis, { disabled }), textarea('Procedimentos realizados', 'work', r.work, { disabled }),
+      textarea('Diagnóstico', 'diagnosis', r.diagnosis, { disabled }),
       ...(r.id ? [partsEditor(r, disabled)] : [])
     ])}</fieldset>`
   ]);
@@ -769,7 +769,6 @@ function completionPreview(id, draft) {
     <section><h3>Serviço</h3>
       <p><strong>Defeito relatado</strong>${safe(draft.issue || 'Não informado')}</p>
       <p><strong>Diagnóstico</strong>${safe(draft.diagnosis || 'Não informado')}</p>
-      <p><strong>Procedimentos realizados</strong>${safe(draft.work || 'Não informado')}</p>
     </section>
     <section><h3>Peças e mão de obra</h3>
       ${parts.length ? table(['Peça ou insumo', 'Qtd.', 'Unitário', 'Subtotal'], parts.map(line => [safe(line.name), line.quantity, money(line.price), money(line.quantity * line.price)])) : '<p>Nenhuma peça ou insumo registrado.</p>'}
@@ -788,7 +787,6 @@ function quotePdfPreview(item) {
     <section><h3>Atendimento</h3>
       <p><strong>Defeito relatado</strong>${safe(item.issue || 'Não informado')}</p>
       <p><strong>Diagnóstico</strong>${safe(item.diagnosis || 'Não informado')}</p>
-      <p><strong>Procedimentos realizados</strong>${safe(item.work || 'Não informado')}</p>
     </section>
     <section><h3>Peças e mão de obra</h3>
       ${item.budget.length ? table(['Peça ou insumo', 'Qtd.', 'Unitário', 'Subtotal'], item.budget.map(line => [safe(line.name), line.quantity, money(line.price), money(line.quantity * line.price)])) : '<p>Nenhuma peça ou insumo registrado.</p>'}
@@ -923,7 +921,6 @@ async function createOrderPdf(item, kind = 'service') {
   section('Atendimento');
   line(`Defeito relatado: ${item.issue || 'Nao informado'}`);
   line(`Diagnostico: ${item.diagnosis || 'Nao informado'}`);
-  line(`Procedimentos realizados: ${item.work || 'Nao informado'}`);
   section('Pecas e mao de obra');
   if (item.budget.length) {
     for (const part of item.budget) line(`${part.quantity} x ${part.name} - ${money(part.price)} cada = ${money(part.quantity * part.price)}`);
@@ -1728,7 +1725,6 @@ function trackingQuoteDocument(record, quote) {
     <section><h3>Atendimento</h3>
       <p><strong>Defeito relatado</strong>${safe(record.issue || 'Não informado')}</p>
       <p><strong>Diagnóstico</strong>${safe(record.diagnosis || 'Não informado')}</p>
-      <p><strong>Procedimentos realizados</strong>${safe(record.work || 'Não informado')}</p>
     </section>
     <section><h3>Peças e mão de obra</h3>
       ${quote.items.length ? table(['Peça ou insumo', 'Qtd.', 'Unitário', 'Subtotal'], quote.items.map(line => [safe(line.name), line.quantity, money(line.price), money(line.quantity * line.price)])) : '<p>Nenhuma peça ou insumo registrado.</p>'}
