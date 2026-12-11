@@ -15,17 +15,16 @@ h1,h2,h3,p{margin:0}
 @keyframes spin{to{transform:rotate(360deg)}}
 .shell{min-height:100vh;display:grid;grid-template-columns:228px minmax(0,1fr)}
 .sidebar{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:var(--sidebar);color:#a6aec5;padding:24px 14px 15px;overflow:auto;z-index:5}
-.brand{display:flex;align-items:center;gap:11px;padding:0 10px;color:white}
+.brand{display:flex;flex-direction:column;align-items:center;gap:8px;padding:0 10px;color:white;text-align:center}
 .brand-icon{display:grid;place-items:center;width:39px;height:39px;background:#7759f1;border:1px solid #937afb;border-radius:11px;box-shadow:0 5px 13px #09051d40;color:white;flex:none}
 .brand-icon .ph{font-size:1.43rem}
-.brand-icon.has-logo{overflow:hidden;background:#fff;border-color:#e7e9f1;box-shadow:none}
+.brand-icon.has-logo{width:min(100%,132px);height:68px;overflow:hidden;background:#fff;border-color:#e7e9f1;box-shadow:none}
 .brand-logo{display:block;width:100%;height:100%;object-fit:contain}
-.brand-name{display:block;font-size:1.22rem;line-height:1.18;font-weight:750;letter-spacing:-.045em}
-.brand-desc{display:block;margin-top:3px;font-size:.71rem;color:#adb5cf}
+.brand-desc{font-size:.82rem;font-weight:650;color:#adb5cf}
 .service-order-brand{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;margin-bottom:16px;border:1px solid #e5dffc;border-left:5px solid var(--primary);border-radius:12px;background:linear-gradient(110deg,#f6f3ff,#fff 72%)}
 .service-order-brand .brand{padding:0;color:var(--text)}
-.service-order-brand .brand-icon{width:78px;height:78px;border-radius:13px}
-.service-order-brand .brand-desc{margin-top:0;color:var(--text);font-size:.98rem;font-weight:650;letter-spacing:-.015em}
+.service-order-brand .brand-icon{border-radius:13px}
+.service-order-brand .brand-desc{color:var(--text)}
 .service-order-brand-reference{display:grid;justify-items:end;gap:4px;color:var(--muted);font-size:.7rem;font-weight:700;letter-spacing:.08em;text-align:right;text-transform:uppercase}
 .service-order-brand-reference strong{color:var(--primary-dark);font-size:1.16rem;letter-spacing:-.025em}
 .navigation{margin-top:33px;display:grid;gap:24px}
@@ -356,6 +355,6 @@ dialog::backdrop{background:#191a30a0;backdrop-filter:blur(2px)}
 @media(max-width:815px){.distribution-layout{grid-template-columns:150px minmax(0,1fr);gap:14px}.distribution-layout .legend{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:580px){.content,.topbar{padding-left:13px;padding-right:13px}.content{padding-top:19px}.global-search{width:auto}.global-search kbd,.global-search span{display:none}.global-search{padding:0;width:37px;justify-content:center}.top-actions{gap:6px}.page-heading{flex-wrap:wrap;gap:12px;margin-bottom:15px}.page-heading p{font-size:.83rem}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:13px}.metric{padding:11px 12px}.metric-note{font-size:.69rem}.reports-layout{grid-template-columns:1fr}.distribution-layout{grid-template-columns:1fr;justify-items:center;gap:8px;padding-left:13px;padding-right:13px}.distribution-layout .legend{grid-template-columns:1fr;width:100%}.compact .secondary-column{display:none}.heading-actions{flex-wrap:wrap}.form-grid{grid-template-columns:1fr}.user-edit-form{grid-template-columns:1fr}.user-edit-form .form-error{grid-column:auto}.dialog-top,.dialog-body,.dialog-foot{padding-left:13px;padding-right:13px}.dialog-order-actions{padding-left:13px;padding-right:13px}.toolbar .segments{margin-left:0}.budget-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.budget-line .field:first-child{grid-column:1/-1}.chart-row{grid-template-columns:1fr 1fr auto}}
 @media(max-width:700px){.logo-settings{grid-template-columns:1fr;gap:18px;padding:16px}.logo-preview{min-height:130px}.logo-preview img{max-height:140px}}
-@media(max-width:580px){.service-order-brand{padding:10px;gap:8px}.service-order-brand .brand{gap:8px}.service-order-brand .brand-icon{width:60px;height:60px}.service-order-brand-reference strong{font-size:1rem}}
+@media(max-width:580px){.service-order-brand{padding:10px;gap:8px}.service-order-brand .brand-icon.has-logo{height:54px}.service-order-brand-reference strong{font-size:1rem}}
 @media print{body{background:white}.print-shell{padding:0}.print-actions{display:none}.print-sheet{border:0;margin:0;padding:0}.print-sheet .brand-icon{color:#111;border-color:#111;background:white;box-shadow:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}

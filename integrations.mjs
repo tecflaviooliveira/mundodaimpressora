@@ -55,15 +55,14 @@ export function decryptSecret(value, env = process.env) {
   return Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64url')), decipher.final()]).toString('utf8');
 }
 
-export function googleAuthorizationUrl({ clientId, redirectUri, state }) {
+export function googleAuthorizationUrl({ clientId, redirectUri, state, scope = 'https://www.googleapis.com/auth/gmail.send', prompt = 'consent' }) {
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: 'https://www.googleapis.com/auth/gmail.send',
+    scope,
     access_type: 'offline',
-    include_granted_scopes: 'true',
-    prompt: 'consent',
+    prompt,
     state
   });
   return `${googleAuthorize}?${params}`;

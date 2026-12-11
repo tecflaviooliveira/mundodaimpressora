@@ -265,7 +265,12 @@ async function route(request, env) {
   }
   if (path.startsWith('/api/auth/')) {
     const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM app_users WHERE active=1').first();
-    if (method === 'GET' && path === '/api/auth/status') return json({ initialized: count.count > 0, user: await currentUser(request, env.DB) });
+    if (method === 'GET' && path === '/api/auth/status') {
+      const user = await currentUser(request, env.DB);
+      const branding = user ? null : await env.DB.prepare("SELECT payload FROM records WHERE collection='branding' AND id='primary'").first();
+      const logo = branding ? JSON.parse(branding.payload).logo ?? '' : '';
+      return json({ initialized: count.count > 0, user, logo });
+    }
     if (method === 'POST' && path === '/api/auth/setup') {
       const body = await readBody(request); passwordValid(body);
       if (count.count) throw new HttpError(409, 'A configuração inicial já foi concluída.');

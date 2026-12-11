@@ -199,6 +199,13 @@ function updateOrder(state, id, source) {
   requireValue(editable.meterIn == null || editable.meterOut == null || editable.meterOut >= editable.meterIn, 'O contador de saída deve ser igual ou superior ao de entrada.');
   editable.accessories = Array.isArray(source.accessories) ? source.accessories.slice(0, 20).map(value => clean(value, 100)).filter(Boolean) : [];
   editable.checks = Array.isArray(source.checks) ? source.checks.slice(0, 20).map(value => clean(value, 100)).filter(Boolean) : [];
+  if (source.pdf !== undefined) {
+    const file = source.pdf;
+    requireValue(file === null || (file && typeof file.name === 'string' && file.name.length <= 180 &&
+      typeof file.data === 'string' && file.data.length < 7_000_000 &&
+      /^data:application\/pdf;base64,JVBER[a-z0-9+/]+=*$/i.test(file.data)), 'Envie um PDF de até 5 MB.');
+    editable.pdf = file;
+  }
   editable.photos = Array.isArray(source.photos) ? source.photos : [];
   requireValue(editable.photos.length <= 6 && editable.photos.every(photo =>
     typeof photo === 'string' && photo.length < 1_500_000 && (

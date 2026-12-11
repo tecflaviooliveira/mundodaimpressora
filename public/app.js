@@ -20,12 +20,13 @@ const addCalendarDays = (value, days) => {
 };
 const warrantyDate = record => record.finalizedAt ? addCalendarDays(localDay(record.finalizedAt), 90) : '';
 const icon = name => `<i class="ph ph-${name}" aria-hidden="true"></i>`;
-function brandMarkup(logo = state?.branding?.find(item => item.id === 'primary')?.logo ?? '', showName = true) {
-  return `<div class="brand"><span class="brand-icon ${logo ? 'has-logo' : ''}">${logo ? `<img class="brand-logo" src="${safe(logo)}" alt="Logomarca">` : icon('printer')}</span><div>${showName ? '<span class="brand-name">Mundo da Impressora</span>' : ''}<span class="brand-desc">Assistência técnica</span></div></div>`;
+const brandCaption = 'Assistência Técnica';
+function brandMarkup(logo = state?.branding?.find(item => item.id === 'primary')?.logo ?? '') {
+  return `<div class="brand"><span class="brand-icon ${logo ? 'has-logo' : ''}">${logo ? `<img class="brand-logo" src="${safe(logo)}" alt="Logomarca">` : icon('printer')}</span><span class="brand-desc">${brandCaption}</span></div>`;
 }
 
 function serviceOrderBrandMarkup(item, label = 'Ordem de serviço') {
-  return `<div class="service-order-brand">${brandMarkup(undefined, false)}<div class="service-order-brand-reference"><span>${safe(label)}</span><strong>${safe(orderNumber(item))}</strong></div></div>`;
+  return `<div class="service-order-brand">${brandMarkup()}<div class="service-order-brand-reference"><span>${safe(label)}</span><strong>${safe(orderNumber(item))}</strong></div></div>`;
 }
 
 const navigation = [
@@ -36,7 +37,7 @@ const navigation = [
   { label: 'Gestão', pages: [
     ['agenda', 'Agenda técnica', 'calendar-blank'], ['contracts', 'Contratos e garantia', 'shield-check'],
     ['finance', 'Financeiro', 'wallet'], ['reports', 'Relatórios', 'chart-bar'], ['branding', 'Logomarca', 'image'],
-    ['users', 'Usuários', 'user-gear']
+    ['users', 'Usuários', 'user-gear'], ['connections', 'Google Drive', 'cloud-arrow-up']
   ] }
 ];
 const pageInfo = new Map(navigation.flatMap(group => group.pages).map(page => [page[0], page]));
@@ -54,6 +55,9 @@ let submitting = false;
 let pendingCompletion = null;
 let pendingDocumentShare = null;
 let searchReturn;
+let installingDrive = new URLSearchParams(location.search).get('setup') === 'drive'
+  || (location.hash === '#connections' && sessionStorage.getItem('setup-drive') === '1');
+if (installingDrive) sessionStorage.setItem('setup-drive', '1');
 const filters = { overview: { query: '', stage: '', view: 'list' }, orders: { query: '', stage: '', view: 'list' } };
 
 const client = id => state.clients.find(record => record.id === id);
@@ -88,7 +92,7 @@ function renderShell() {
     <button type="button" class="mobile-shade ${mobile ? 'open' : ''}" data-action="menu" aria-label="Fechar menu"></button>
     <aside class="sidebar ${mobile ? 'mobile-open' : ''}" aria-label="Menu principal">${brandMarkup()}
       <nav class="navigation">${navigation.map(group => {
-        const pages = group.pages.filter(([id]) => sessionUser?.role === 'admin' || !['finance', 'reports', 'users', 'branding'].includes(id));
+        const pages = group.pages.filter(([id]) => id !== 'connections' || meta?.driveAvailable).filter(([id]) => sessionUser?.role === 'admin' || !['finance', 'reports', 'users', 'branding', 'connections'].includes(id));
         return pages.length ? `<div class="nav-group"><span class="nav-label">${group.label}</span>${pages.map(([id, label, glyph]) =>
           `<button class="nav-link" type="button" data-action="navigate" data-id="${id}" ${page === id ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</div>` : '';
       }).join('')}
@@ -163,7 +167,7 @@ function stockSummary() {
 }
 
 function dashboard(active) {
-  return `${heading('MUNDO DA IMPRESSORA', 'Acompanhe as ordens e o dia a dia da sua assistência.', button('Nova ordem de serviço', 'new-order', { glyph: 'plus', css: 'primary' }), dateText(meta.today))}
+  return `${heading('Visão geral', 'Acompanhe as ordens e o dia a dia da sua assistência.', button('Nova ordem de serviço', 'new-order', { glyph: 'plus', css: 'primary' }), dateText(meta.today))}
     ${ordersMetric(active)}
     <div class="dashboard-grid">
       <section class="panel is-interactive">
@@ -272,7 +276,7 @@ async function execute(command, id, record, expected = version) {
 
 async function refresh(force = false) {
   const result = await api(force ? '/api/state' : `/api/state?since=${version}`);
-  if (result.version !== version || force || meta.today !== result.meta.today) {
+  if (result.version !== version || force || meta.today !== result.meta.today || JSON.stringify(meta.drive) !== JSON.stringify(result.meta.drive)) {
     syncState({ state, ...result });
     renderShell();
   }
@@ -280,7 +284,7 @@ async function refresh(force = false) {
 
 function go(target) {
   if (!pageInfo.has(target)) return;
-  if (sessionUser?.role !== 'admin' && ['finance', 'reports', 'users', 'branding'].includes(target)) target = 'overview';
+  if (sessionUser?.role !== 'admin' && ['finance', 'reports', 'users', 'branding', 'connections'].includes(target)) target = 'overview';
   mobile = false;
   if (dialog.open) dialog.close();
   if (page !== target) window.scrollTo(0, 0);
@@ -467,11 +471,12 @@ function usersPage() {
         </form></article>`).join('') : empty('Nenhuma conta cadastrada')}</section>`;
 }
 
-function renderAuth(initialized) {
+function renderAuth(initialized, logo) {
   const setup = !initialized;
-  app.innerHTML = `<main class="public-shell"><section class="panel public-card auth-card">${brandMarkup()}
+  app.innerHTML = `<main class="public-shell"><section class="panel public-card auth-card">${brandMarkup(logo)}
     <h1>${setup ? 'Criar administrador' : 'Acessar o sistema'}</h1>
     <p>${setup ? 'Defina o primeiro usuário administrador. Ele poderá criar as contas dos técnicos.' : 'Entre com seu usuário e senha para continuar.'}</p>
+    ${installingDrive ? '<p>Após entrar como administrador, escolha a conta Google que receberá os backups e os anexos.</p>' : ''}
     <form data-auth="${setup ? 'setup' : 'login'}" class="auth-form">
       <label class="field">Usuário<input name="username" required minlength="3" maxlength="50" autocomplete="username"></label>
       <label class="field">Senha<input name="password" type="password" required minlength="8" maxlength="200" autocomplete="${setup ? 'new-password' : 'current-password'}"></label>
@@ -495,22 +500,23 @@ function brandingPage() {
 }
 
 function connectionsPage() {
-  return `${heading('Conectar contas', 'Abra os aplicativos que você já usa para falar com seus clientes.')}
-    <div class="connection-grid">
-      <section class="panel connection-card">
-        <div class="connection-icon email">${icon('envelope-simple')}</div>
-        <div class="connection-copy"><div class="connection-title"><h2>Gmail</h2>${chip('Abre no navegador', 5)}</div>
-          <p>Abre o Gmail na sessão do navegador. Ao enviar uma ordem, o destinatário, assunto e mensagem já estarão preenchidos.</p></div>
-        <div class="connection-actions"><a class="button primary" href="https://mail.google.com/mail/u/0/#inbox" target="_blank" rel="noopener noreferrer">${icon('arrow-square-out')}Abrir Gmail</a></div>
-      </section>
-      <section class="panel connection-card">
-        <div class="connection-icon whatsapp">${icon('whatsapp-logo')}</div>
-        <div class="connection-copy"><div class="connection-title"><h2>WhatsApp</h2>${chip('Abre no app ou navegador', 5)}</div>
-          <p>Abre a sessão disponível no dispositivo. Ao enviar uma ordem, o chat do cliente e a mensagem já estarão preparados.</p></div>
-        <div class="connection-actions"><a class="button primary" href="https://web.whatsapp.com/" target="_blank" rel="noopener noreferrer">${icon('arrow-square-out')}Abrir WhatsApp</a></div>
-      </section>
-    </div>
-    <section class="connection-security">${icon('shield-check')}<p><strong>Sem OAuth e sem API.</strong><br>O sistema abre sua sessão existente e prepara os dados da mensagem. Você anexa o PDF e confirma o envio no Gmail, WhatsApp ou aplicativo de e-mail.</p></section>`;
+  const drive = meta.drive;
+  if (!drive) return empty('Google Drive indisponível neste servidor.');
+  return `${heading(installingDrive ? 'Instalação · Google Drive' : 'Google Drive', 'Escolha a conta que recebe os backups e as cópias dos arquivos das ordens de serviço.')}
+    <section class="panel logo-settings"><div class="logo-settings-form"><h2>${drive.connected ? 'Conta conectada' : 'Conectar Google Drive'}</h2>
+    ${drive.email ? `<p>Conta de sincronização <strong>${safe(drive.email)}</strong></p>` : ''}
+    ${drive.connected && !drive.email ? '<p>O e-mail aparecerá após a próxima verificação do Drive.</p>' : ''}
+    <p>O servidor salva uma cópia do banco todos os dias às 22h e recupera o envio pendente ao voltar a funcionar. Fotos e PDFs salvos nas ordens são verificados a cada minuto.</p>
+    ${drive.lastBackup ? `<p>Último backup: ${timestamp(drive.lastBackup)}</p>` : ''}
+    ${drive.error ? `<p role="alert">Falha no envio: ${safe(drive.error)}</p>` : ''}
+    ${drive.running ? '<p>Envio em andamento…</p>' : ''}
+    ${installingDrive && drive.connected ? button('Concluir instalação', 'finish-drive-setup', { css: 'primary' }) : ''}
+    ${drive.connected ? button('Fazer backup agora', 'drive-backup', {extra: drive.running ? 'disabled' : ''}) + button('Desconectar Drive', 'drive-disconnect', {extra: drive.running ? 'disabled' : ''}) :
+      drive.configured ? '<a class="button primary" href="/api/integrations/drive/start">Conectar conta Google</a>' :
+      `<p>Configure no servidor: ${safe(drive.missing.join(', '))}. No Windows, abra “Configurar servidor” no painel do aplicativo.</p>`}
+    ${installingDrive && !drive.connected ? button('Configurar depois', 'finish-drive-setup', { css: 'plain' }) : ''}
+    </div></section>`;
+
 }
 
 function openDialog(title, subtitle, content, footer = '', options = {}) {
@@ -715,6 +721,9 @@ function orderForm(record, selected) {
     `<fieldset class="form-section full"><legend>Fotos da entrada</legend>
       ${disabled ? '' : `<label class="field"><input data-photos type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Anexar fotos"><small>Até 6 fotos JPEG, PNG ou WebP de até 1 MB cada.</small></label>`}
       <div class="photo-grid" id="photo-grid">${pictures(disabled)}</div></fieldset>`,
+    ...(meta.driveAvailable ? [`<fieldset class="form-section full"><legend>PDF da ordem</legend>
+      ${r.pdf ? `<a href="/api/media/pdf/${encodeURIComponent(r.id)}">${safe(r.pdf.name)}</a>` : ''}
+      ${disabled ? '' : '<label class="field">Selecionar PDF (até 5 MB)<input type="file" data-order-pdf accept="application/pdf"></label>'}</fieldset>`] : []),
     `<fieldset class="form-section full"><legend>Laudo técnico</legend>${formGrid([
       textarea('Diagnóstico', 'diagnosis', r.diagnosis, { disabled }),
       ...(r.id ? [partsEditor(r, disabled)] : [])
@@ -854,18 +863,20 @@ async function embedBrandLogo(pdf) {
   return null;
 }
 
-function drawBrandLogo(page, image, pageSize, margin, { maxWidth = 160, maxHeight = 62, align = 'right', top = 52 } = {}) {
-  const { width, height } = image.scale(1);
-  const scale = Math.min(maxWidth / width, maxHeight / height, 1);
-  const renderedWidth = width * scale;
-  const renderedHeight = height * scale;
-  page.drawImage(image, {
-    x: align === 'left' ? margin : pageSize[0] - margin - renderedWidth,
-    y: pageSize[1] - top - renderedHeight,
-    width: renderedWidth,
-    height: renderedHeight
-  });
-  return renderedHeight;
+function drawPdfBrand(page, logo, pageHeight, margin, font, color) {
+  const size = 10;
+  const captionWidth = font.widthOfTextAtSize(brandCaption, size);
+  let y = pageHeight - 52;
+  let center = margin + captionWidth / 2;
+  if (logo) {
+    const { width, height } = logo.scale(Math.min(120 / logo.width, 72 / logo.height, 1));
+    center = margin + Math.max(width, captionWidth) / 2;
+    y -= height;
+    page.drawImage(logo, { x: center - width / 2, y, width, height });
+    y -= 16;
+  }
+  page.drawText(brandCaption, { x: center - captionWidth / 2, y, size, font, color });
+  return y - 24;
 }
 
 async function createOrderPdf(item, kind = 'service') {
@@ -906,12 +917,7 @@ async function createOrderPdf(item, kind = 'service') {
     line(title.toLocaleUpperCase('pt-BR'), { size: 10, font: bold, color: purple, gap: 18 });
   };
   addPage();
-  const logo = await embedBrandLogo(pdf);
-  if (logo) {
-    const logoHeight = drawBrandLogo(page, logo, pageSize, margin, { maxWidth: 110, maxHeight: 86, align: 'left', top: 26 });
-    y = pageSize[1] - 26 - logoHeight - 14;
-  }
-  if (!logo) line('MUNDO DA IMPRESSORA', { size: 10, font: bold, color: purple, gap: 24 });
+  y = drawPdfBrand(page, await embedBrandLogo(pdf), pageSize[1], margin, bold, purple);
   line(`${kind === 'quote' ? 'ORCAMENTO' : 'ORDEM DE SERVICO'} ${orderNumber(item)}`, { size: 19, font: bold, gap: 27 });
   const person = client(item.clientId);
   const machine = equipment(item.equipmentId);
@@ -969,12 +975,7 @@ async function createEntryPdf(item) {
     }
   };
   startPage();
-  const logo = await embedBrandLogo(pdf);
-  if (logo) {
-    drawBrandLogo(page, logo, pageSize, 48);
-    y = pageSize[1] - 128;
-  }
-  line('MUNDO DA IMPRESSORA', bold, 11, purple);
+  y = drawPdfBrand(page, await embedBrandLogo(pdf), pageSize[1], 48, bold, purple);
   line(`COMPROVANTE DE ENTRADA ${orderNumber(item)}`, bold, 17);
   line(`Cliente: ${client(item.clientId).name}`, bold, 11);
   const machine = equipment(item.equipmentId);
@@ -1390,6 +1391,12 @@ async function handleSubmit(event) {
     record.accessories = formData.getAll('accessories');
     record.checks = formData.getAll('checks');
     record.photos = photos;
+    const file = form.querySelector('[data-order-pdf]')?.files[0];
+    if (file) {
+      if (file.size > 5 * 1024 * 1024) return formError(new Error('Envie um PDF de até 5 MB.'));
+      try { record.pdf = { name: file.name.slice(0, 180), data: await readFile(file) }; }
+      catch (error) { return formError(error); }
+    }
     record.labor = cents(record.labor);
     record.budget = [...form.querySelectorAll('.budget-line')].map(row => ({
       stockId: row.querySelector('[name=stockId]').value,
@@ -1450,7 +1457,7 @@ async function copyLink(id) {
   }
 }
 
-function handleClick(event) {
+async function handleClick(event) {
   const menuWrap = event.target.closest('.record-menu-wrap');
   closeRecordMenus(menuWrap);
   const target = event.target.closest('[data-action]');
@@ -1459,6 +1466,19 @@ function handleClick(event) {
   if (!action) return;
   if (action.startsWith('edit-')) return editDirectory(action.slice(5), id);
   switch (action) {
+    case 'finish-drive-setup':
+      installingDrive = false;
+      sessionStorage.removeItem('setup-drive');
+      return go('overview');
+    case 'drive-backup':
+    case 'drive-disconnect':
+      target.disabled = true;
+      try {
+        await api('/api/drive/' + action.slice(6), {});
+        toast(action === 'drive-backup' ? 'Backup salvo no Drive.' : 'Google Drive desconectado.');
+      } catch (error) { toast(error.message, 'error'); }
+      finally { await refresh(true); }
+      return;
     case 'logout': return api('/api/auth/logout', {}).then(() => location.reload()).catch(error => toast(error.message, 'error'));
     case 'navigate':
       if (id === 'orders') filters.orders.stage = '';
@@ -1811,7 +1831,7 @@ async function initialize() {
       return;
     }
     const auth = await api('/api/auth/status');
-    if (!auth.initialized || !auth.user) { renderAuth(auth.initialized); return; }
+    if (!auth.initialized || !auth.user) { renderAuth(auth.initialized, auth.logo); return; }
     sessionUser = auth.user;
     syncState(await api('/api/state'));
     if (path.startsWith('/imprimir/')) {
@@ -1820,7 +1840,12 @@ async function initialize() {
       return;
     }
     page = pageInfo.has(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
-    if (sessionUser.role !== 'admin' && ['finance', 'reports', 'users', 'branding'].includes(page)) page = 'overview';
+    if (sessionUser.role !== 'admin' && ['finance', 'reports', 'users', 'branding', 'connections'].includes(page)) page = 'overview';
+    const integration = new URLSearchParams(location.search).get('integration');
+    if (integration?.startsWith('drive-')) {
+      toast(integration === 'drive-connected' ? 'Google Drive conectado.' : 'A conexão com o Drive não foi concluída.', integration === 'drive-connected' ? '' : 'error');
+      history.replaceState(null, '', '/#connections');
+    }
     renderShell();
     handleDrag();
     document.addEventListener('keydown', event => {
